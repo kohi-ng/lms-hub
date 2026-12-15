@@ -56,7 +56,10 @@ ENV PATH="/opt/venv/bin:$PATH" \
     LMS_DRIVE_DIR="/app/drive_data" \
     LMS_EXPORT_EXT="md" \
     LMS_EXPORT_MCQ_ONLY="false" \
-    LMS_TZ_OFFSET_HOURS="7"
+    LMS_TZ_OFFSET_HOURS="7" \
+    LMS_AUTO_SYNC_ENABLED="true" \
+    LMS_AUTO_SYNC_INTERVAL_SEC="15" \
+    LMS_AUTO_SYNC_DEBOUNCE_SEC="3"
 
 USER appuser
 

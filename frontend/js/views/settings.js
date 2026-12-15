@@ -1,11 +1,16 @@
 import { api } from '../api.js';
 import { escapeHtml } from '../md.js';
 import { prefs, showToast } from '../state.js';
+import { renderAutoSyncSummaryCard } from './sync.js';
 
 export async function renderSettings(container) {
   let health = null;
+  let syncStatus = null;
   try {
-    health = await api.health();
+    [health, syncStatus] = await Promise.all([
+      api.health().catch(() => null),
+      api.syncStatus().catch(() => null),
+    ]);
   } catch (_err) {
     health = null;
   }
@@ -56,6 +61,8 @@ export async function renderSettings(container) {
           </div>
         </div>
       </section>
+
+      ${renderAutoSyncSummaryCard(syncStatus)}
 
       <section class="card stack-sm">
         <h2 class="section-title" style="margin:0">Trạng thái máy chủ</h2>

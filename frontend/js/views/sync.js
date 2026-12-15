@@ -3,15 +3,74 @@ import { icon } from '../icons.js';
 import { escapeHtml } from '../md.js';
 import { formatDateTime, showToast } from '../state.js';
 
+export function renderAutoSyncSummaryCard(syncStatus) {
+  if (!syncStatus) {
+    return `<div class="alert alert-warn small">Không lấy được trạng thái Auto-Sync từ máy chủ.</div>`;
+  }
+
+  let statusChip = '<span class="chip">Đã tắt</span>';
+  if (syncStatus.last_error) {
+    statusChip = '<span class="chip chip-err">Đang lỗi mount</span>';
+  } else if (syncStatus.enabled && syncStatus.running) {
+    statusChip = '<span class="chip chip-ok">Đang bật</span>';
+  } else if (syncStatus.enabled) {
+    statusChip = '<span class="chip chip-warn">Đã bật (đang dừng)</span>';
+  }
+
+  const triggerLabel =
+    syncStatus.last_trigger === 'auto'
+      ? 'Tự động'
+      : syncStatus.last_trigger === 'manual'
+      ? 'Thủ công'
+      : 'Chưa chạy';
+
+  const coursesSummary = syncStatus.last_courses_result
+    ? `${syncStatus.last_courses_result.subjects} môn · ${syncStatus.last_courses_result.lessons} bài · ${syncStatus.last_courses_result.questions} câu`
+    : 'Chưa có';
+  const reviewsSummary = syncStatus.last_reviews_result
+    ? `Quét ${syncStatus.last_reviews_result.scanned} · Đã nhập ${syncStatus.last_reviews_result.imported}`
+    : 'Chưa có';
+
+  return `
+    <section class="card stack-sm">
+      <div class="row-between">
+        <h2 class="section-title" style="margin:0">Trạng thái Auto-Sync (rclone FUSE)</h2>
+        ${statusChip}
+      </div>
+      <div class="row-wrap small">
+        <span class="chip chip-accent">Chu kỳ quét: ${escapeHtml(String(syncStatus.interval_sec))}s</span>
+        <span class="chip">Chống rung: ${escapeHtml(String(syncStatus.debounce_sec ?? 3))}s</span>
+        <span class="chip">Phiên bản dữ liệu: #${escapeHtml(String(syncStatus.sync_version ?? 0))}</span>
+      </div>
+      <div class="small muted">
+        Đồng bộ gần nhất: <strong style="color:var(--text)">${formatDateTime(syncStatus.last_sync_at)}</strong> (${escapeHtml(triggerLabel)})
+      </div>
+      <div class="small muted">
+        Học liệu gần nhất: ${escapeHtml(coursesSummary)} · Kết quả chấm gần nhất: ${escapeHtml(reviewsSummary)}
+      </div>
+      ${
+        syncStatus.last_error
+          ? `<div class="alert alert-err small">${escapeHtml(syncStatus.last_error)}</div>`
+          : ''
+      }
+    </section>
+  `;
+}
+
 export async function renderSync(container) {
   let lastCoursesResult = null;
   let lastReviewsResult = null;
+  let syncStatus = null;
   let logs = [];
 
-  async function loadLogs() {
+  async function loadData() {
     try {
-      const data = await api.syncLogs(100);
-      logs = data.logs || [];
+      const [statusData, logsData] = await Promise.all([
+        api.syncStatus().catch(() => null),
+        api.syncLogs(100),
+      ]);
+      syncStatus = statusData;
+      logs = logsData.logs || [];
     } catch (err) {
       showToast(err.message, 'err');
     }
@@ -80,17 +139,19 @@ export async function renderSync(container) {
         <div class="page-header">
           <div>
             <h1 class="page-title">Đồng bộ dữ liệu</h1>
-            <p class="page-subtitle">Import ngân hàng đề từ <code>/app/drive_data/courses/</code> và quét kết quả chấm từ <code>reviews/</code>.</p>
+            <p class="page-subtitle">Tự động quét và nạp học liệu từ <code>/app/drive_data/courses/</code> và kết quả chấm từ <code>reviews/</code>.</p>
           </div>
         </div>
+
+        ${renderAutoSyncSummaryCard(syncStatus)}
 
         <section class="card stack">
           <div class="row-wrap">
             <button id="btn-sync-courses" class="btn btn-primary" type="button">${icon('sync')} Import ngân hàng đề từ courses/</button>
             <button id="btn-sync-reviews" class="btn" type="button">${icon('download')} Quét kết quả từ reviews/</button>
           </div>
-          <div class="alert alert-warn small">
-            <strong>Lưu ý về rclone <code>scope=drive.file</code>:</strong> Nếu rclone dùng <code>drive.file</code>, các tệp JSON do Gemini hoặc bạn tạo trực tiếp trên Google Drive web có thể không xuất hiện trong thư mục mount <code>reviews/</code>. Luồng chính vẫn là dán trực tiếp kết quả chấm trên màn hình Chờ chấm.
+          <div class="alert small">
+            <strong>Cơ chế đồng bộ:</strong> Khi bật Auto-Sync và rclone dùng <code>scope=drive</code>, tệp mới thả lên Google Drive sẽ tự động nạp vào SQLite sau khoảng 15 giây mà không cần bấm tay. Bạn vẫn có thể bấm nút trên để đồng bộ ngay hoặc dán trực tiếp kết quả chấm trên màn Chờ chấm.
           </div>
         </section>
 
@@ -145,7 +206,7 @@ export async function renderSync(container) {
       try {
         lastCoursesResult = await api.syncCourses();
         showToast(`Import xong: ${lastCoursesResult.lessons} bài học.`, lastCoursesResult.errors.length ? 'warn' : 'ok');
-        await loadLogs();
+        await loadData();
         draw();
       } catch (err) {
         showToast(err.message, 'err');
@@ -160,7 +221,7 @@ export async function renderSync(container) {
       try {
         lastReviewsResult = await api.syncReviews();
         showToast(`Quét reviews/ xong: nhập ${lastReviewsResult.imported} tệp.`, 'ok');
-        await loadLogs();
+        await loadData();
         draw();
       } catch (err) {
         showToast(err.message, 'err');
@@ -169,12 +230,12 @@ export async function renderSync(container) {
     });
 
     container.querySelector('#btn-reload-logs')?.addEventListener('click', async () => {
-      await loadLogs();
+      await loadData();
       draw();
     });
   }
 
-  container.innerHTML = `<div class="loading-screen">Đang tải nhật ký đồng bộ...</div>`;
-  await loadLogs();
+  container.innerHTML = `<div class="loading-screen">Đang tải trạng thái và nhật ký đồng bộ...</div>`;
+  await loadData();
   draw();
 }

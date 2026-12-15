@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 from dataclasses import dataclass
 from datetime import timedelta, timezone
@@ -13,7 +14,7 @@ MIGRATIONS_DIR = Path(__file__).resolve().parent / "migrations"
 
 
 def _parse_bool(raw: str | None, default: bool = False) -> bool:
-    if raw is None:
+    if raw is None or not raw.strip():
         return default
     return raw.strip().lower() in ("1", "true", "yes", "on")
 
@@ -24,6 +25,18 @@ def _parse_tz_offset(raw: str | None, default: float = 7.0) -> float:
     try:
         val = float(raw.strip())
         if -12.0 <= val <= 14.0:
+            return val
+    except ValueError:
+        pass
+    return default
+
+
+def _parse_float_min(raw: str | None, default: float, minimum: float) -> float:
+    if raw is None or not raw.strip():
+        return default
+    try:
+        val = float(raw.strip())
+        if math.isfinite(val) and val >= minimum:
             return val
     except ValueError:
         pass
@@ -53,6 +66,9 @@ class Settings:
     tz_offset_hours: float
     tz: timezone
     frontend_dir: Path
+    auto_sync_enabled: bool
+    auto_sync_interval_sec: float
+    auto_sync_debounce_sec: float
 
 
 def get_settings() -> Settings:
@@ -71,6 +87,13 @@ def get_settings() -> Settings:
         tz_offset_hours=tz_offset,
         tz=timezone(timedelta(hours=tz_offset)),
         frontend_dir=FRONTEND_DIR,
+        auto_sync_enabled=_parse_bool(os.getenv("LMS_AUTO_SYNC_ENABLED"), default=True),
+        auto_sync_interval_sec=_parse_float_min(
+            os.getenv("LMS_AUTO_SYNC_INTERVAL_SEC"), default=15.0, minimum=0.05
+        ),
+        auto_sync_debounce_sec=_parse_float_min(
+            os.getenv("LMS_AUTO_SYNC_DEBOUNCE_SEC"), default=3.0, minimum=0.0
+        ),
     )
 
 

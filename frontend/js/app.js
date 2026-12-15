@@ -1,6 +1,7 @@
+import { api } from './api.js';
 import { icon } from './icons.js';
 import { parseHash } from './router.js';
-import { applyTheme, hasUnsavedChanges, prefs } from './state.js';
+import { applyTheme, hasUnsavedChanges, prefs, showToast } from './state.js';
 import { renderAttempt } from './views/attempt.js';
 import { renderHome } from './views/home.js';
 import { renderLesson } from './views/lesson.js';
@@ -10,8 +11,14 @@ import { renderSettings } from './views/settings.js';
 import { renderSubject } from './views/subject.js';
 import { renderSync } from './views/sync.js';
 
+const AUTO_REFRESH_ROUTES = new Set(['home', 'subject', 'lesson', 'review', 'sync']);
+const SYNC_POLL_INTERVAL_MS = 15000;
+
 let activeCleanup = null;
+let currentRoute = null;
 let lastHash = window.location.hash || '#/';
+let lastSeenSyncVersion = null;
+let syncPollInFlight = false;
 
 function effectiveDark() {
   const t = prefs.getTheme();
@@ -72,6 +79,7 @@ async function mountCurrentRoute() {
   }
 
   const route = parseHash();
+  currentRoute = route;
   const viewRoot = renderShell(route.name);
 
   let cleanup = null;
@@ -101,6 +109,50 @@ async function mountCurrentRoute() {
   lastHash = window.location.hash || '#/';
 }
 
+async function pollSyncStatus() {
+  if (document.visibilityState !== 'visible') return;
+  if (syncPollInFlight) return;
+
+  syncPollInFlight = true;
+  try {
+    const status = await api.syncStatus();
+    if (!status || typeof status.sync_version !== 'number') return;
+
+    if (lastSeenSyncVersion === null) {
+      lastSeenSyncVersion = status.sync_version;
+      return;
+    }
+
+    if (status.sync_version > lastSeenSyncVersion) {
+      lastSeenSyncVersion = status.sync_version;
+      const routeName = currentRoute?.name || 'home';
+
+      // NEVER reload while the user is actively working on an attempt.
+      if (routeName === 'attempt') {
+        showToast('Có cập nhật dữ liệu mới từ Drive (không tải lại để giữ bài đang làm).', 'info', 4500);
+        return;
+      }
+
+      if (routeName === 'review') {
+        const draftInput = document.querySelector('#review-json-input, #manual-feedback-input');
+        if (draftInput && draftInput.value && draftInput.value.trim().length > 0) {
+          showToast('Đã có dữ liệu mới từ Drive (giữ nguyên nội dung bạn đang nhập).', 'info', 4500);
+          return;
+        }
+      }
+
+      showToast('Đã tự động cập nhật dữ liệu mới từ Drive.', 'ok', 4000);
+      if (AUTO_REFRESH_ROUTES.has(routeName)) {
+        await mountCurrentRoute();
+      }
+    }
+  } catch (_err) {
+    // Silent retry on next poll interval.
+  } finally {
+    syncPollInFlight = false;
+  }
+}
+
 applyTheme();
 
 window.addEventListener('hashchange', () => {
@@ -114,4 +166,13 @@ window.addEventListener('hashchange', () => {
   mountCurrentRoute();
 });
 
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') {
+    pollSyncStatus();
+  }
+});
+
+window.setInterval(pollSyncStatus, SYNC_POLL_INTERVAL_MS);
+
 mountCurrentRoute();
+pollSyncStatus();

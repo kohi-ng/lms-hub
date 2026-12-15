@@ -453,6 +453,7 @@ def import_courses(
     imported_lessons = 0
     imported_questions = 0
     imported_resources = 0
+    changed = False
 
     if not courses_dir.is_dir():
         msg = f"Không tìm thấy thư mục học liệu: {courses_dir}"
@@ -473,6 +474,7 @@ def import_courses(
             "lessons": 0,
             "questions": 0,
             "resources": 0,
+            "changed": False,
             "errors": errors,
             "warnings": warnings,
             "duration_ms": int((time.monotonic() - started) * 1000),
@@ -494,7 +496,7 @@ def import_courses(
             title: str | None = None,
             is_default: bool = False,
         ) -> None:
-            nonlocal imported_resources
+            nonlocal imported_resources, changed
             rel_path = file_path.relative_to(courses_dir).as_posix()
             seen_resource_paths.add(rel_path)
             imported_resources += 1
@@ -502,21 +504,36 @@ def import_courses(
                 return
             kind = classify_resource_kind(file_path.name)
             res_title = title or file_path.name
-            conn.execute(
-                """
-                INSERT INTO resources (scope, subject_id, lesson_id, kind, title, rel_path, is_default, active)
-                VALUES (?, ?, ?, ?, ?, ?, ?, 1)
-                ON CONFLICT(rel_path) DO UPDATE SET
-                  scope = excluded.scope,
-                  subject_id = excluded.subject_id,
-                  lesson_id = excluded.lesson_id,
-                  kind = excluded.kind,
-                  title = excluded.title,
-                  is_default = excluded.is_default,
-                  active = 1
-                """,
-                (scope, subject_id, lesson_id, kind, res_title, rel_path, 1 if is_default else 0),
-            )
+            is_def_int = 1 if is_default else 0
+            existing_res = conn.execute(
+                "SELECT scope, subject_id, lesson_id, kind, title, is_default, active FROM resources WHERE rel_path = ?",
+                (rel_path,),
+            ).fetchone()
+            if existing_res is None or (
+                existing_res["scope"],
+                existing_res["subject_id"],
+                existing_res["lesson_id"],
+                existing_res["kind"],
+                existing_res["title"],
+                int(existing_res["is_default"]),
+                int(existing_res["active"]),
+            ) != (scope, subject_id, lesson_id, kind, res_title, is_def_int, 1):
+                changed = True
+                conn.execute(
+                    """
+                    INSERT INTO resources (scope, subject_id, lesson_id, kind, title, rel_path, is_default, active)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, 1)
+                    ON CONFLICT(rel_path) DO UPDATE SET
+                      scope = excluded.scope,
+                      subject_id = excluded.subject_id,
+                      lesson_id = excluded.lesson_id,
+                      kind = excluded.kind,
+                      title = excluded.title,
+                      is_default = excluded.is_default,
+                      active = 1
+                    """,
+                    (scope, subject_id, lesson_id, kind, res_title, rel_path, is_def_int),
+                )
 
         # Tier 1: courses/_library/ (global)
         global_lib_dir = courses_dir / "_library"
@@ -580,30 +597,38 @@ def import_courses(
             imported_subjects += 1
 
             if not dry_run and conn is not None:
-                conn.execute(
-                    """
-                    INSERT INTO subjects (id, title, description, color, sort_order, active, source_dir, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)
-                    ON CONFLICT(id) DO UPDATE SET
-                      title = excluded.title,
-                      description = excluded.description,
-                      color = excluded.color,
-                      sort_order = excluded.sort_order,
-                      active = 1,
-                      source_dir = excluded.source_dir,
-                      updated_at = excluded.updated_at
-                    """,
-                    (
-                        subject_id,
-                        subj_norm["title"].strip(),
-                        str(subj_norm.get("description") or ""),
-                        str(subj_norm.get("color") or "#477de8"),
-                        int(subj_norm.get("order") or 0),
-                        subj_rel,
-                        now,
-                        now,
-                    ),
-                )
+                s_title = subj_norm["title"].strip()
+                s_desc = str(subj_norm.get("description") or "")
+                s_color = str(subj_norm.get("color") or "#477de8")
+                s_order = int(subj_norm.get("order") or 0)
+                existing_subj = conn.execute(
+                    "SELECT title, description, color, sort_order, active, source_dir FROM subjects WHERE id = ?",
+                    (subject_id,),
+                ).fetchone()
+                if existing_subj is None or (
+                    existing_subj["title"],
+                    existing_subj["description"],
+                    existing_subj["color"],
+                    int(existing_subj["sort_order"]),
+                    int(existing_subj["active"]),
+                    existing_subj["source_dir"],
+                ) != (s_title, s_desc, s_color, s_order, 1, subj_rel):
+                    changed = True
+                    conn.execute(
+                        """
+                        INSERT INTO subjects (id, title, description, color, sort_order, active, source_dir, created_at, updated_at)
+                        VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)
+                        ON CONFLICT(id) DO UPDATE SET
+                          title = excluded.title,
+                          description = excluded.description,
+                          color = excluded.color,
+                          sort_order = excluded.sort_order,
+                          active = 1,
+                          source_dir = excluded.source_dir,
+                          updated_at = excluded.updated_at
+                        """,
+                        (subject_id, s_title, s_desc, s_color, s_order, subj_rel, now, now),
+                    )
 
             # Tier 2: courses/<MaMon>_<TenMon>/_library/ (subject)
             subj_lib_dir = subj_dir / "_library"
@@ -716,6 +741,7 @@ def import_courses(
                         )
 
                         if existing_lesson is None:
+                            changed = True
                             cur = conn.execute(
                                 """
                                 INSERT INTO lessons (
@@ -740,6 +766,7 @@ def import_courses(
                         else:
                             lesson_db_id = int(existing_lesson["id"])
                             if not skip_questions or int(existing_lesson["active"]) != 1:
+                                changed = True
                                 conn.execute(
                                     """
                                     UPDATE lessons
@@ -950,6 +977,7 @@ def import_courses(
                 "SELECT id FROM subjects WHERE source_dir IS NOT NULL AND active = 1"
             ).fetchall():
                 if row["id"] not in seen_subject_ids:
+                    changed = True
                     conn.execute(
                         "UPDATE subjects SET active = 0, updated_at = ? WHERE id = ?",
                         (now, row["id"]),
@@ -959,6 +987,7 @@ def import_courses(
                 "SELECT id, subject_id, code FROM lessons WHERE source_dir IS NOT NULL AND active = 1"
             ).fetchall():
                 if (row["subject_id"], row["code"]) not in seen_lesson_keys:
+                    changed = True
                     conn.execute(
                         "UPDATE lessons SET active = 0, updated_at = ? WHERE id = ?",
                         (now, row["id"]),
@@ -966,6 +995,7 @@ def import_courses(
 
             for row in conn.execute("SELECT id, rel_path FROM resources WHERE active = 1").fetchall():
                 if row["rel_path"] not in seen_resource_paths:
+                    changed = True
                     conn.execute("UPDATE resources SET active = 0 WHERE id = ?", (row["id"],))
 
             _record_log(
@@ -990,6 +1020,7 @@ def import_courses(
         "lessons": imported_lessons,
         "questions": imported_questions,
         "resources": imported_resources,
+        "changed": changed,
         "errors": errors,
         "warnings": warnings,
         "duration_ms": int((time.monotonic() - started) * 1000),

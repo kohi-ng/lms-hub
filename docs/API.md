@@ -110,24 +110,42 @@ Nhập kết quả chấm cho lượt đã nộp (`awaiting_review` hoặc ghi �
 - **200 OK**: `{ "attempt_id", "status", "accepted": [...], "rejected": [...], "awaiting": [...], "total_score", "max_score", "review_path" }`
 
 ### 15. `POST /api/sync/courses`
-Quét `/app/drive_data/courses/` và nạp/cập nhật học liệu (upsert, không xóa tiến độ).
-- **200 OK**: `{ "subjects", "lessons", "questions", "resources", "errors": [...], "warnings": [...], "duration_ms" }`
+Quét `/app/drive_data/courses/` và nạp/cập nhật học liệu (upsert, không xóa tiến độ). Dùng chung khóa tuần tự hóa với Auto-Sync để tránh chạy chồng chéo.
+- **200 OK**: `{ "subjects", "lessons", "questions", "resources", "changed", "errors": [...], "warnings": [...], "duration_ms" }`
 
 ### 16. `POST /api/sync/reviews`
-Quét `/app/drive_data/reviews/<MaMon>/*.review.json` chưa nhập, nhập bằng cùng bộ validate của endpoint #14 và đổi tên thành `*.imported.json`.
+Quét `/app/drive_data/reviews/<MaMon>/*.review.json` chưa nhập, nhập bằng cùng bộ validate của endpoint #14 và đổi tên thành `*.imported.json`. Dùng chung khóa tuần tự hóa với Auto-Sync.
 - **200 OK**: `{ "scanned", "imported", "skipped", "errors": [...], "results": [...] }`
 
-### 17. `GET /api/sync/logs?limit=100`
+### 17. `GET /api/sync/status`
+Trạng thái bộ tự động đồng bộ nền (Auto-Sync tương thích rclone FUSE) và phiên bản đồng bộ hiện tại để UI tự làm mới khi có dữ liệu mới.
+- **200 OK**:
+```json
+{
+  "enabled": true,
+  "running": true,
+  "interval_sec": 15,
+  "debounce_sec": 3,
+  "sync_version": 1,
+  "last_sync_at": "2026-12-15T10:15:00Z",
+  "last_trigger": "auto",
+  "last_courses_result": { "subjects": 1, "lessons": 1, "questions": 2, "resources": 2, "changed": true, "errors_count": 0, "warnings_count": 0, "duration_ms": 18 },
+  "last_reviews_result": null,
+  "last_error": null
+}
+```
+
+### 18. `GET /api/sync/logs?limit=100`
 Nhật ký đồng bộ gần nhất (`limit` trong `[1, 500]`).
 - **200 OK**: `{ "logs": [{ "id", "ts", "action", "target", "level", "detail" }] }`
 
-### 18. `GET /api/lessons/{subject_id}/{code}/history`
+### 19. `GET /api/lessons/{subject_id}/{code}/history`
 Lịch sử các lượt làm và thống kê `v_lesson_progress` của bài học.
 - **200 OK**: `{ "lesson_key", "title", "progress": {...}, "attempts": [...] }`
 
-### 19. `GET /api/library?scope=&subject_id=&lesson_code=`
+### 20. `GET /api/library?scope=&subject_id=&lesson_code=`
 Thư viện tài nguyên 3 tầng (`global`, `subject`, `lesson`).
 - **200 OK**: `{ "resources": [{ "id", "scope", "subject_id", "lesson_id", "lesson_code", "kind", "title", "rel_path", "url", "is_default" }] }`
 
-### 20. `GET /api/files/{rel_path:path}`
+### 21. `GET /api/files/{rel_path:path}`
 Phục vụ tệp tĩnh an toàn dưới `courses/` và thư mục đính kèm của `submissions/`. Chặn `..`, đường dẫn tuyệt đối, symlink ra ngoài, `lesson.json`/`subject.json` và đuôi ngoài danh sách trắng (`md, txt, pdf, png, jpg, jpeg, gif, webp, svg`). Với `.svg` trả kèm `Content-Security-Policy: sandbox`.

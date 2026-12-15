@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, File, Query, UploadFile
+from fastapi import FastAPI, File, Query, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
@@ -16,7 +16,6 @@ from backend.config import get_settings
 from backend.db import check_db_health, check_drive_writable, init_db, list_subjects
 from backend.errors import ApiError, register_error_handlers
 from backend.files import resolve_safe_file
-from backend.importer import import_courses
 from backend.schemas import (
     CheckAnswerRequest,
     CreateAttemptRequest,
@@ -40,10 +39,10 @@ from backend.service import (
     list_library,
     retry_export,
     save_answer,
-    scan_reviews_dir,
     submit_attempt,
     upload_attachment,
 )
+from backend.watcher import AutoSyncManager
 
 
 class StripPrefixMiddleware:
@@ -69,9 +68,15 @@ class StripPrefixMiddleware:
 
 
 @asynccontextmanager
-async def lifespan(_app: FastAPI):
+async def lifespan(fastapi_app: FastAPI):
     init_db()
-    yield
+    sync_manager = AutoSyncManager()
+    fastapi_app.state.sync_manager = sync_manager
+    await sync_manager.start()
+    try:
+        yield
+    finally:
+        await sync_manager.stop()
 
 
 def _disk_metrics(db_path: Path) -> dict[str, Any]:
@@ -248,12 +253,16 @@ def create_app() -> FastAPI:
         )
 
     @fastapi_app.post("/api/sync/courses")
-    def api_sync_courses() -> dict[str, Any]:
-        return import_courses()
+    async def api_sync_courses(request: Request) -> dict[str, Any]:
+        return await request.app.state.sync_manager.run_courses_sync(trigger="manual")
 
     @fastapi_app.post("/api/sync/reviews")
-    def api_sync_reviews() -> dict[str, Any]:
-        return scan_reviews_dir()
+    async def api_sync_reviews(request: Request) -> dict[str, Any]:
+        return await request.app.state.sync_manager.run_reviews_sync(trigger="manual")
+
+    @fastapi_app.get("/api/sync/status")
+    def api_sync_status(request: Request) -> dict[str, Any]:
+        return request.app.state.sync_manager.get_status()
 
     @fastapi_app.get("/api/sync/logs")
     def api_sync_logs(limit: int = Query(default=100, ge=1, le=500)) -> dict[str, Any]:

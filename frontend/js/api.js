@@ -98,6 +98,7 @@ export const api = {
     request('POST', `api/attempts/${encodeURIComponent(attemptId)}/review`, { body: payload }),
   syncCourses: () => request('POST', 'api/sync/courses'),
   syncReviews: () => request('POST', 'api/sync/reviews'),
+  syncStatus: () => request('GET', 'api/sync/status'),
   syncLogs: (limit = 100) => request('GET', `api/sync/logs?limit=${encodeURIComponent(limit)}`),
   library: (params = {}) => {
     const qs = new URLSearchParams();

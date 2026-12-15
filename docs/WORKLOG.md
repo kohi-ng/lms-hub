@@ -163,3 +163,22 @@ Nhánh phát triển: `feat/lms-v2` (tách từ commit gốc `854b9a4` trên `ma
    - Đã dừng/xóa `lms-hub-dev`, xóa image `lms-hub:dev`, dọn sạch `data-dev/`, `drive_data_dev/`, `/tmp/lms-migrate-verify`, `/tmp/lms-backup-*.db`.
    - Đã khởi động lại container production `lms-hub` (`ghcr.io/local/lms-hub:latest`), `GET http://127.0.0.1:8201/api/health` trả `200 OK` với dữ liệu gốc `subjects_count: 4, assignments_count: 8` nguyên vẹn.
    - Đã xác nhận `.github/workflows/build-ghcr.yml`, `scripts/deploy.sh`, `scripts/backup-data.sh` không bị thay đổi.
+
+---
+
+## Tính năng Auto-Sync tương thích `rclone` FUSE (`feat/auto-sync`, 2026-12-15)
+
+- **Nhánh**: `feat/auto-sync` tách từ `main` (`3d81df5`).
+- **Tệp tạo mới / cập nhật**:
+  - `backend/watcher.py`: bộ theo dõi nền bằng `asyncio` + `os.scandir` tính chữ ký `(rel_path, size, mtime_ns)` (không dùng `inotify`, bỏ qua tệp ẩn/`.`/`.tmp`/`*.imported.json`), debounce/settle chống rung (`LMS_AUTO_SYNC_DEBOUNCE_SEC`, mặc định `3s`), khóa tuần tự hóa chung (`asyncio.Lock` + `threading.Lock`) cho cả Auto-Sync và manual Sync, chịu lỗi mount `OSError` không crash worker.
+  - `backend/config.py`, `docker-compose.yml`, `Dockerfile`: thêm `LMS_AUTO_SYNC_ENABLED=true`, `LMS_AUTO_SYNC_INTERVAL_SEC=15`, `LMS_AUTO_SYNC_DEBOUNCE_SEC=3`.
+  - `backend/importer.py`: theo dõi chính xác cờ `changed: bool` (chỉ trả `True` khi có thay đổi thực tế môn/bài/câu/tài nguyên hoặc vô hiệu hóa bản ghi bị xóa) để chỉ tăng `sync_version` khi có thay đổi thật.
+  - `backend/main.py`, `docs/API.md`: khởi động/tắt `AutoSyncManager` trong `lifespan`, định tuyến `POST /api/sync/courses` và `POST /api/sync/reviews` qua khóa dùng chung, bổ sung `GET /api/sync/status` (hỗ trợ cả `/lms/api/sync/status`).
+  - `frontend/js/api.js`, `frontend/js/app.js`, `frontend/js/views/sync.js`, `frontend/js/views/settings.js`: poll `GET api/sync/status` mỗi 15 giây chỉ khi `document.visibilityState === "visible"`, hiện toast (0 emoji) và tự tải lại khi đang ở Trang chủ/Môn học/Bài học/Chờ chấm (khi ô dán trống)/Đồng bộ; tuyệt đối không tự reload trên màn `attempt`; hiển thị thẻ trạng thái Auto-Sync ở Đồng bộ & Cài đặt.
+  - `tests/conftest.py`, `tests/test_auto_sync.py`: thêm 6 test phủ đủ 5 kịch bản yêu cầu + mặc định env.
+- **Kết quả kiểm chứng**:
+  - `.venv/bin/pytest -q`: `44 passed, 1 warning in 5.48s` (gồm đủ 38 test v2 + 6 test Auto-Sync mới, 0 failed, 0 skipped).
+  - Kiểm tra vệ sinh (19 tệp UI + `backend/watcher.py` + `backend/export.py`): 0 emoji, 0 URL CDN, toàn bộ ES module import hợp lệ.
+  - Thử nghiệm thực tế trên `docker-compose.dev.yml` (`LMS_AUTO_SYNC_INTERVAL_SEC=2`, `LMS_AUTO_SYNC_DEBOUNCE_SEC=1`): thả `CHEM201_HoaPhanTich` vào `drive_data_dev/courses/` không gọi tay -> tự nạp sau vài giây (`sync_version=1`, `last_trigger="auto"`, `duration_ms=10`), `/api/subjects` trả về `CHEM201`, `/lms/api/sync/status` khớp.
+  - Tài nguyên (`docker stats --no-stream lms-hub-dev`): RAM `38.85MiB / 768MiB (5.06%)`.
+  - Đã dọn `lms-hub-dev`, xóa image `lms-hub:dev`, xóa `data-dev/` và `drive_data_dev/`, khởi động lại container production `lms-hub` (`GET /api/health` trả `200 OK`, `db_ok=true`, `drive_writable=true`).

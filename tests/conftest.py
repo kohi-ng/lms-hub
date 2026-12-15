@@ -63,6 +63,7 @@ def env_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Path
     monkeypatch.setenv("LMS_EXPORT_EXT", "md")
     monkeypatch.setenv("LMS_EXPORT_MCQ_ONLY", "false")
     monkeypatch.setenv("LMS_TZ_OFFSET_HOURS", "7")
+    monkeypatch.setenv("LMS_AUTO_SYNC_ENABLED", "false")
 
     init_db(db_path=db_path)
     return {"root": tmp_path, "db_path": db_path, "drive_dir": drive_dir}
