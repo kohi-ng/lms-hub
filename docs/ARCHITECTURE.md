@@ -1,0 +1,50 @@
+# Kiến trúc `lms-hub` v2 (FastAPI + SQLite + `/app/drive_data`)
+
+## 1. Sơ đồ luồng tổng thể
+
+```text
+Người dùng (Mobile / Desktop qua Tailnet)
+   |
+   | HTTPS https://vps-las-vegas.tailb2e7d8.ts.net/lms (Tailscale Serve cắt /lms)
+   v
+FastAPI + Uvicorn (127.0.0.1:8201 -> container :8000, appuser 1001:1002)
+   |-- StripPrefixMiddleware("/lms") chịu được cả có & không có tiền tố /lms
+   |-- Phục vụ tĩnh frontend/ (HTML/CSS/JS thuần, vendor offline: marked, DOMPurify, KaTeX)
+   |
+   +--> SSD cục bộ: ./data/lms.db -> /app/data/lms.db (SQLite WAL, BEGIN IMMEDIATE)
+   |      Bảng chuẩn hóa: subjects, lessons, resources, questions, mcq_options,
+   |      rubric_criteria, attempts, answers, answer_criteria, attachments,
+   |      reviews, exports, sync_logs + Views: v_lesson_progress, v_subject_stats
+   |      (Backup nóng hằng ngày lên ~/drive-vegas/backups/lms-hub qua lms-backup.timer)
+   |
+   +--> rclone FUSE mount: ~/drive-vegas/lms-data -> /app/drive_data (propagation: rslave)
+          |-- courses/      : _library/, <MaMon>_<TenMon>/subject.json, <MaBai>_<TenBai>/lesson.json, lecture.md, materials/, assets/
+          |-- submissions/  : <MaMon>/<TenBai>_<YYYYMMDD_HHMM>.md + <TenBai>_<ts>_attachments/Q02_p1.jpg
+          +-- reviews/      : <MaMon>/<TenBai>_<YYYYMMDD_HHMM>.review.json (đổi thành .imported.json sau quét)
+
+Luồng chấm tự luận / thực hành (lab) với Gemini Web:
+  Nộp bài -> Backend chấm MCQ ngay, xuất gói Markdown tự chứa + ảnh rời (TC-17 Plan B)
+          -> Người dùng mở Gemini Web -> `+` -> Google Drive chọn tệp .md (+ đính kèm ảnh) -> dán lời nhắc
+          -> Dán JSON kết quả vào Web (hoặc nhập tay dự phòng)
+          -> Backend validate rubric, chống gian lận điểm (clamp + làm tròn 0.25 + server cộng tổng)
+          -> Lưu DB + ghi reviews/...review.json -> Views cập nhật tiến độ & điểm TB
+```
+
+## 2. Các quyết định thiết kế chính
+
+1. **Tách dữ liệu nóng/bền vững**: SQLite WAL nằm hoàn toàn trên SSD (`/app/data/lms.db`) để tránh khóa tệp/hỏng DB trên FUSE. Học liệu, bài nộp Markdown, ảnh đính kèm và bản lưu review nằm trên `/app/drive_data` để an toàn khi GCP Spot VM bị thu hồi.
+2. **Migration không mất dữ liệu từ khung v1**: DB hiện có bảng `subjects` (`id INTEGER PK, code UNIQUE`) và `assignments`. Trước khi áp dụng `001_init.sql`, bộ migration tự tạo bản sao nóng `lms.db.pre-migrate-<ts>`, đổi tên bảng cũ thành `legacy_subjects` và `legacy_assignments`, tạo lược đồ v2 và di cư 4 môn cũ sang `subjects` mới (`id = code`).
+3. **Bổ sung `questions.content_hash`**: Thêm cột `content_hash` trên bảng `questions` để phát hiện chính xác câu hỏi bị sửa sau khi đã có bài làm (ghi `sync_logs` mức `warning`, không tự chấm lại).
+4. **Ẩn đáp án tuyệt đối (Whitelist)**: Mọi phản hồi cho học sinh (`GET /api/lessons/{subject_id}/{code}` và `GET /api/attempts/{id}` lúc đang làm) chỉ đi qua Pydantic model danh sách trắng, không serialize trực tiếp hàng SQLite; không bao giờ rò rỉ `correct_key`, `is_correct`, `explanation_md`, `reference_solution`, `rubric`.
+5. **Xuất bài nộp an toàn chống prompt-injection & lỗi mount**: Bài làm học sinh được bọc trong hàng rào code dài hơn mọi dãy backtick có trong bài. Nếu ghi vào `/app/drive_data` thất bại, lượt nộp vẫn lưu thành công trong SQLite, bảng `exports` ghi `status='failed'` và UI cung cấp nút `Thử xuất lại` cùng nút tải gói trực tiếp từ API.
+6. **Subpath `/lms` hai lớp**: Đoạn `<script>` đồng bộ đầu `<head>` thiết lập `<base href>` kết thúc bằng `/` để xử lý trường hợp Tailscale Serve proxy `/lms` (không có `/`) thẳng về `/` mà không redirect; đồng thời backend gắn ASGI middleware cắt `/lms` nếu có.
+7. **Render Markdown + KaTeX an toàn**: Pipeline cố định `extractMathTokens` -> `marked.parse` -> `DOMPurify.sanitize` -> khôi phục công thức đã HTML-escape -> `renderMathInElement`. Toàn bộ thư viện vendor lưu cục bộ, không gọi CDN, không dùng emoji.
+
+## 3. Rủi ro đã xác nhận trên VPS và biện pháp giảm thiểu
+
+| Rủi ro | Hiện trạng đo được | Biện pháp |
+| :--- | :--- | :--- |
+| FUSE chặn `dockerd` (`root`) | `stat ~/drive-vegas/lms-data: permission denied` do thiếu `user_allow_other` & `--allow-other` | Ghi lệnh đề xuất cho người dùng chạy tay với `sudo`; dev/E2E dùng `docker-compose.dev.yml` (`volumes: !override`) với `./drive_data_dev`. |
+| `rclone` dùng `scope = drive.file` | Chỉ thấy tệp do chính rclone tạo; tệp tải tay/Gemini ghi trực tiếp trên Drive web không hiện | Luồng dán kết quả chấm trên web là luồng chính; cảnh báo rõ ở màn Đồng bộ (`POST /api/sync/reviews`). |
+| Gemini Drive picker đọc `.md` | Chưa kiểm chứng thực tế trên Gemini Web | Hỗ trợ biến môi trường `LMS_EXPORT_EXT=txt` để đổi đuôi xuất sang `.txt` mà không sửa mã. |
+| GCP Spot VM bị thu hồi | SSD cục bộ có thể mất khi recreate VM | `lms-backup.timer` sao lưu nóng DB 7 bản lên `~/drive-vegas/backups/lms-hub`; `courses/`, `submissions/`, `reviews/` đồng bộ sẵn trên Drive. |
