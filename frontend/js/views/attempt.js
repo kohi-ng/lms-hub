@@ -2,6 +2,7 @@ import { api, resolveRelUrl } from '../api.js';
 import { createQuestionCarousel } from '../components/carousel.js';
 import { createQuestionOverview } from '../components/qoverview.js';
 import { createRefPane } from '../components/refpane.js';
+import { enterZen, exitZen, isZen, pinZen, subscribeZen } from '../components/zen.js';
 import { mountStemEditor } from '../editor/stem-editor.js';
 import { mountCalculator } from '../editor/calc-trigger.js';
 import { mountFormulaMenu } from '../editor/formula-menu.js';
@@ -114,6 +115,8 @@ export async function renderAttempt(container, { attemptId }) {
           <span class="chip">${escapeHtml(attempt.mode)}</span>
         </div>
         <div class="row-wrap">
+          <button id="attempt-zen-btn" class="btn btn-sm btn-ghost" type="button" aria-pressed="false" title="Chế độ Zen (Alt+Z)">${icon('maximize')} <span>Zen</span></button>
+          <button id="attempt-zen-pin-btn" class="btn btn-sm btn-ghost" type="button" aria-pressed="false" title="Ghim thanh trên" hidden>${icon('pin')} <span>Ghim</span></button>
           <span id="attempt-progress-text" class="chip chip-accent">0/${questions.length} câu</span>
           ${timerHtml}
           <span id="save-status-chip" class="chip chip-ok">Đã lưu</span>
@@ -125,6 +128,22 @@ export async function renderAttempt(container, { attemptId }) {
   `;
 
   const refShell = container.querySelector('#attempt-ref-shell');
+  const zenBtn = container.querySelector('#attempt-zen-btn');
+  const zenPinBtn = container.querySelector('#attempt-zen-pin-btn');
+  zenBtn?.addEventListener('click', () => (isZen() ? exitZen() : enterZen()));
+  zenPinBtn?.addEventListener('click', () => pinZen());
+  const unsubscribeZen = subscribeZen(({ active, pinned }) => {
+    if (zenBtn) {
+      zenBtn.setAttribute('aria-pressed', String(active));
+      zenBtn.querySelector('span').textContent = active ? 'Thoát Zen' : 'Zen';
+    }
+    if (zenPinBtn) {
+      zenPinBtn.hidden = !active;
+      zenPinBtn.setAttribute('aria-pressed', String(pinned));
+      zenPinBtn.querySelector('span').textContent = pinned ? 'Bỏ ghim' : 'Ghim';
+      zenPinBtn.title = pinned ? 'Bỏ ghim thanh trên' : 'Ghim thanh trên';
+    }
+  });
   const refPane = createRefPane(refShell, {
     lesson,
     includePromptTab: false,
@@ -237,6 +256,8 @@ export async function renderAttempt(container, { attemptId }) {
     updateSaveBadge();
     refreshHeaderAndRail();
     if (saveTimer) window.clearTimeout(saveTimer);
+    unsubscribeZen();
+    if (isZen()) exitZen();
     saveTimer = window.setTimeout(() => {
       flushSave(qid);
     }, 1500);

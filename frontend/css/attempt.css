@@ -243,6 +243,46 @@
   padding: 4px 0;
 }
 
+/* Phase 6: Zen hides the two navigation rows while keeping a keyboard-accessible reveal edge. */
+html.zen {
+  --header-h: 0px;
+}
+
+html.zen .topbar,
+html.zen .attempt-topbar {
+  transition: transform 160ms ease;
+  transform: translateY(-100%);
+}
+
+html.zen.zen-reveal .topbar,
+html.zen.zen-reveal .attempt-topbar {
+  transform: translateY(0);
+}
+
+html.zen .q-rail-mount {
+  top: 0;
+}
+
+.attempt-topbar [hidden] {
+  display: none !important;
+}
+
+.zen-hotzone {
+  position: fixed;
+  inset: 0 0 auto;
+  height: 12px;
+  z-index: 70;
+  background: transparent;
+  touch-action: manipulation;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html.zen .topbar,
+  html.zen .attempt-topbar {
+    transition: none;
+  }
+}
+
 .q-rail {
   display: flex;
   align-items: center;

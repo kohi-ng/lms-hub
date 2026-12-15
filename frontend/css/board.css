@@ -535,6 +535,14 @@
     font-size: 0.75rem;
     min-height: 32px;
   }
+  .wb-header .wb-zen-btn {
+    min-width: 40px;
+    min-height: 40px;
+    padding: 0 6px;
+  }
+  .wb-header .wb-zen-btn span {
+    display: none;
+  }
   .wb-header-page {
     font-size: 0.74rem;
   }

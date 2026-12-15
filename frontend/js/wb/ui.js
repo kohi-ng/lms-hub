@@ -1,5 +1,6 @@
 import { api } from '../api.js';
 import { icon } from '../icons.js';
+import { isZen, toggleZen } from '../components/zen.js';
 import { escapeHtml } from '../md.js';
 import { formatDateTime, showToast } from '../state.js';
 import { WriteboardCanvas, exportPagePng, renderPageThumb } from './canvas.js';
@@ -243,6 +244,7 @@ export async function openBoard(ctx) {
         <span class="chip wb-sync-chip" data-role="sync-chip">Đang tải...</span>
       </div>
       <div class="wb-header-right">
+        <button class="btn btn-sm wb-zen-btn" type="button" data-action="toggle-zen" aria-pressed="${isZen()}" title="Bật/tắt chế độ Zen (Alt+Z)">${icon('maximize')} <span>Zen</span></button>
         <button class="btn btn-sm" type="button" data-action="export-png">${icon('image')} Xuất ảnh</button>
         <button class="btn btn-sm btn-primary" type="button" data-action="close-board">${icon('x')} Đóng</button>
       </div>
@@ -267,6 +269,7 @@ export async function openBoard(ctx) {
   const conflictBarEl = overlay.querySelector('[data-role="conflict-bar"]');
   const conflictTextEl = overlay.querySelector('[data-role="conflict-text"]');
   const exportBtn = overlay.querySelector('[data-action="export-png"]');
+  const zenBtn = overlay.querySelector('[data-action="toggle-zen"]');
   const closeBtn = overlay.querySelector('[data-action="close-board"]');
   const wbBodyEl = overlay.querySelector('[data-role="wb-body"]');
   const toolbarHostEl = overlay.querySelector('[data-role="toolbar-host"]');
@@ -803,6 +806,9 @@ export async function openBoard(ctx) {
   }
 
   closeBtn.addEventListener('click', closeOverlay);
+  zenBtn?.addEventListener('click', () => {
+    zenBtn.setAttribute('aria-pressed', String(toggleZen()));
+  });
 
   return { close: closeOverlay };
 }
