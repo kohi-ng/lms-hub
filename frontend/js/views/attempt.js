@@ -4,6 +4,8 @@ import { createQuestionOverview } from '../components/qoverview.js';
 import { createRefPane } from '../components/refpane.js';
 import { mountStemEditor } from '../editor/stem-editor.js';
 import { mountCalculator } from '../editor/calc-trigger.js';
+import { mountFormulaMenu } from '../editor/formula-menu.js';
+import { mountTableKit } from '../editor/table-kit.js';
 import { icon } from '../icons.js';
 import { escapeHtml, renderSafeMarkdown } from '../md.js';
 import { navigate } from '../router.js';
@@ -480,8 +482,10 @@ export async function renderAttempt(container, { attemptId }) {
         onAttachImage(file) { return attachImageFile(file, q, ans); },
         onToast(message, level) { showToast(message, level); },
       });
+      const formulaMenu = mountFormulaMenu(activeStemEditor);
+      const tableKit = mountTableKit(activeStemEditor);
       const calculator = mountCalculator(activeStemEditor, (message, level) => showToast(message, level));
-      activeSubCleanup = () => { calculator.destroy(); activeStemEditor?.destroy(); activeStemEditor = null; };
+      activeSubCleanup = () => { tableKit.destroy(); formulaMenu.destroy(); calculator.destroy(); activeStemEditor?.destroy(); activeStemEditor = null; };
       return;
     }
 

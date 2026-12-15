@@ -50,7 +50,7 @@ export function mountStemEditor(root, { value = '', onChange = () => {}, onSave 
   const keyHandlers = new Set();
   const shortcutItems = [...SHORTCUTS];
   let tabReleased = false;
-  let tabHandler = null;
+  const tabHandlers = [];
   let destroyed = false;
 
   function renderHelp() {
@@ -103,7 +103,9 @@ export function mountStemEditor(root, { value = '', onChange = () => {}, onSave 
       return;
     }
     if (e.key === 'Tab' && !tabReleased) {
-      if (tabHandler?.(e) === true) { e.preventDefault(); return; }
+      for (const handler of tabHandlers) {
+        if (handler(e) === true) { e.preventDefault(); return; }
+      }
       e.preventDefault();
       runEdit(e.shiftKey ? outdentLines(state()) : indentLines(state()));
       return;
@@ -203,7 +205,7 @@ export function mountStemEditor(root, { value = '', onChange = () => {}, onSave 
     applyEdit: (edit) => applyEdit(textarea, edit),
     onKeyDown(handler) { keyHandlers.add(handler); return () => keyHandlers.delete(handler); },
     onInput(handler) { textarea.addEventListener('input', handler); return () => textarea.removeEventListener('input', handler); },
-    setTabHandler(handler) { tabHandler = handler; return () => { if (tabHandler === handler) tabHandler = null; }; },
+    setTabHandler(handler) { tabHandlers.push(handler); return () => { const index = tabHandlers.indexOf(handler); if (index >= 0) tabHandlers.splice(index, 1); }; },
     addShortcuts(items) {
       shortcutItems.push(...items);
       renderHelp();
@@ -223,6 +225,7 @@ export function mountStemEditor(root, { value = '', onChange = () => {}, onSave 
       document.removeEventListener('pointerdown', onOutsideClick);
       window.removeEventListener('keydown', onGlobalKeyDown);
       keyHandlers.clear();
+      tabHandlers.length = 0;
       root.replaceChildren();
     },
   };
