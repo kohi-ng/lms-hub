@@ -46,7 +46,7 @@ test('pointWidth computes pressure formula w*(0.35 + 1.3*p)', () => {
 
 test('round-trip .pnote v2 with all 9 item kinds, rounding, unknown meta & image preserved', () => {
   const raw = {
-    v: 2,
+    version: 2,
     current: 0,
     meta: {
       lesson_key: 'CHEM201::L01',
@@ -74,7 +74,7 @@ test('round-trip .pnote v2 with all 9 item kinds, rounding, unknown meta & image
   };
 
   const out = serializeDoc(raw);
-  assert.equal(out.v, 2);
+  assert.equal(out.version, 2);
   assert.equal(out.meta.custom_desktop_tag, 'NoteStudio-4.2');
   assert.equal(out.pages[0].items.length, 10);
 
@@ -98,12 +98,12 @@ test('round-trip .pnote v2 with all 9 item kinds, rounding, unknown meta & image
 
 test('v1 single-page document upgrades cleanly to v2', () => {
   const v1 = {
-    v: 1,
+    version: 1,
     bg: { color: '#eceef2', pattern: 'dots' },
     items: [{ k: 'line', c: '#25283a', w: 2, a: 1, p: [[10, 10, 0.5], [90, 90, 0.5]] }],
   };
   const upgraded = normalizeDoc(v1, { lesson_key: 'CHEM201::L01' });
-  assert.equal(upgraded.v, 2);
+  assert.equal(upgraded.version, 2);
   assert.equal(upgraded.current, 0);
   assert.equal(upgraded.pages.length, 1);
   assert.equal(upgraded.pages[0].bg.color, '#eceef2');

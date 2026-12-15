@@ -119,7 +119,7 @@ export function createEmptyDoc(meta = {}) {
     page: pageMeta,
   };
   return {
-    v: 2,
+    version: 2,
     current: 0,
     meta: mergedMeta,
     pages: [createEmptyPage()],
@@ -232,7 +232,7 @@ export function normalizeDoc(raw, fallbackMeta = {}) {
 
   const cur = clamp(Math.floor(Number(raw.current) || 0), 0, pages.length - 1);
   const out = {
-    v: 2,
+    version: 2,
     current: cur,
     meta: mergedMeta,
     pages,
@@ -240,7 +240,7 @@ export function normalizeDoc(raw, fallbackMeta = {}) {
 
   // Preserve unknown root keys (except legacy v1 keys that were upgraded)
   for (const key of Object.keys(raw)) {
-    if (!['v', 'current', 'meta', 'pages', 'items', 'bg'].includes(key)) {
+    if (!['version', 'v', 'current', 'meta', 'pages', 'items', 'bg'].includes(key)) {
       out[key] = raw[key];
     }
   }
@@ -251,7 +251,7 @@ export function serializeDoc(doc) {
   const norm = normalizeDoc(doc);
   return {
     ...norm,
-    v: 2,
+    version: 2,
     current: clamp(Math.floor(Number(norm.current) || 0), 0, norm.pages.length - 1),
     pages: norm.pages.map((pg) => ({
       bg: {

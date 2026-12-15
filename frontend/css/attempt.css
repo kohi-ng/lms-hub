@@ -47,7 +47,7 @@
 
 .ref-layout.dock-top .ref-pane {
   width: 100%;
-  height: calc(var(--ref-size, 33%) * 0.72dvh);
+  height: calc(var(--ref-pct, 33) * 0.72dvh);
   min-height: 44px;
   max-height: 75dvh;
 }
@@ -62,6 +62,7 @@
 
 .ref-pane-header {
   display: flex;
+  flex-shrink: 0;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;

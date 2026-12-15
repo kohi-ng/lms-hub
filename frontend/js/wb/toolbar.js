@@ -63,7 +63,7 @@ export function createWriteboardToolbar(mountEl, popoverHostEl, handlers) {
   let openPopover = null; // null | 'pages' | 'more' | 'shortcuts'
   let holdInterval = null;
 
-  mountEl.className = 'wb-toolbar-wrap';
+  mountEl.classList.add('wb-toolbar-wrap');
   mountEl.innerHTML = `
     <div class="wb-toolbar-track" role="toolbar" aria-label="Công cụ bảng viết">
       <div class="wb-tb-group" data-group="tools">

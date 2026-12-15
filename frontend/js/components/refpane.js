@@ -63,17 +63,21 @@ function loadSavedPref(storageKey, defaultTab, defaultCollapsedOnPortrait) {
     const raw = window.localStorage.getItem(storageKey);
     if (raw) {
       const parsed = JSON.parse(raw);
+      const dockManual = Boolean(parsed.dockManual);
+      const snapManual = Boolean(parsed.snapManual);
       return {
-        dock: parsed.dock === 'left' || parsed.dock === 'top' ? parsed.dock : autoDock,
+        dock: dockManual && (parsed.dock === 'left' || parsed.dock === 'top') ? parsed.dock : autoDock,
         snap: SNAP_POINTS.some((s) => s.id === parsed.snap) ? parsed.snap : fallbackSnap,
         tab: parsed.tab || defaultTab,
+        dockManual,
+        snapManual,
       };
     }
   } catch (_err) {
     // Ignore
   }
 
-  return { dock: autoDock, snap: fallbackSnap, tab: defaultTab };
+  return { dock: autoDock, snap: fallbackSnap, tab: defaultTab, dockManual: false, snapManual: false };
 }
 
 function savePref(storageKey, state) {
@@ -153,6 +157,7 @@ export function createRefPane(
     shellEl.classList.toggle('dock-top', state.dock === 'top');
     shellEl.classList.toggle('ref-collapsed', isCollapsed);
     shellEl.style.setProperty('--ref-size', `${pct}%`);
+    shellEl.style.setProperty('--ref-pct', String(pct));
 
     dividerEl.setAttribute('aria-orientation', state.dock === 'left' ? 'vertical' : 'horizontal');
     dividerEl.setAttribute('aria-valuenow', String(Math.round(pct)));
@@ -300,6 +305,7 @@ export function createRefPane(
   paneEl.querySelectorAll('.ref-chip-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       state.snap = btn.dataset.snap;
+      state.snapManual = true;
       savePref(storageKey, state);
       applyLayout();
     });
@@ -308,10 +314,26 @@ export function createRefPane(
   // Dock toggle Left / Top
   dockBtn.addEventListener('click', () => {
     state.dock = state.dock === 'left' ? 'top' : 'left';
+    state.dockManual = true;
     if (state.snap === 'collapsed') state.snap = 'third';
     savePref(storageKey, state);
     applyLayout();
   });
+
+  function onViewportResize() {
+    if (state.dockManual) return;
+    const nextDock = defaultDockForViewport(window.innerWidth, window.innerHeight);
+    let changed = false;
+    if (nextDock !== state.dock) {
+      state.dock = nextDock;
+      changed = true;
+      if (defaultCollapsedOnPortrait && !state.snapManual) {
+        state.snap = nextDock === 'top' ? 'collapsed' : 'third';
+      }
+    }
+    if (changed) applyLayout();
+  }
+  window.addEventListener('resize', onViewportResize);
 
   // Pointer Events drag resizing (mouse + touch + pen)
   let dragging = false;
@@ -392,6 +414,7 @@ export function createRefPane(
       if (state.tab === 'prompt') renderBody();
     },
     destroy() {
+      window.removeEventListener('resize', onViewportResize);
       dividerEl.removeEventListener('pointerdown', onPointerDown);
       dividerEl.removeEventListener('pointermove', onPointerMove);
       dividerEl.removeEventListener('pointerup', onPointerUp);

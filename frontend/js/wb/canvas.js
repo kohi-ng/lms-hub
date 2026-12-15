@@ -497,6 +497,7 @@ export class WriteboardCanvas {
     this.offsetY = 24;
     this.viewW = 600;
     this.viewH = 500;
+    this._userZoomed = false;
 
     this.selectedIdx = -1;
     this.spacePressed = false;
@@ -609,6 +610,7 @@ export class WriteboardCanvas {
     const rect = this.stageEl.getBoundingClientRect();
     const w = Math.max(100, Math.floor(rect.width));
     const h = Math.max(100, Math.floor(rect.height));
+    const prevW = this.viewW;
     const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
     this.viewW = w;
     this.viewH = h;
@@ -620,11 +622,16 @@ export class WriteboardCanvas {
       c.style.width = `${w}px`;
       c.style.height = `${h}px`;
     }
-    this._clampViewport();
-    this.invalidateStatic();
+    if (!this._userZoomed && Math.abs(w - prevW) > 40) {
+      this.fitPage();
+    } else {
+      this._clampViewport();
+      this.invalidateStatic();
+    }
   }
 
   fitPage() {
+    this._userZoomed = false;
     const spec = getPageSpec(this.doc);
     if (!spec.locked) {
       this.scale = 1;
@@ -652,6 +659,7 @@ export class WriteboardCanvas {
   }
 
   zoom100() {
+    this._userZoomed = true;
     const spec = getPageSpec(this.doc);
     this.scale = 1;
     if (spec.locked) {
@@ -664,6 +672,7 @@ export class WriteboardCanvas {
   }
 
   setZoomAt(nextScale, pivotX, pivotY) {
+    this._userZoomed = true;
     const clamped = clamp(nextScale, 0.5, 4);
     const worldX = (pivotX - this.offsetX) / this.scale;
     const worldY = (pivotY - this.offsetY) / this.scale;
@@ -1093,6 +1102,11 @@ export class WriteboardCanvas {
       }
 
       if (this.tool === 'text') {
+        try {
+          el.releasePointerCapture(e.pointerId);
+        } catch (_err) {
+          // ignore
+        }
         const hitIdx = hitTestItems(this.getPage().items, wx, wy, 8 / this.scale);
         if (hitIdx >= 0 && this.getPage().items[hitIdx].k === 'text') {
           this.selectedIdx = hitIdx;
@@ -1501,10 +1515,11 @@ export class WriteboardCanvas {
     ta.style.color = color;
     ta.style.fontWeight = isBold ? '700' : '400';
 
-    const state = { ta, existingItem, existingIdx, x, y, fontSize, color, isBold };
+    const state = { ta, existingItem, existingIdx, x, y, fontSize, color, isBold, openedAt: Date.now() };
     this._textEditor = state;
     this.stageEl.appendChild(ta);
 
+    ta.addEventListener('pointerdown', (e) => e.stopPropagation());
     ta.addEventListener('keydown', (e) => {
       e.stopPropagation();
       if (e.key === 'Escape') {
@@ -1516,12 +1531,15 @@ export class WriteboardCanvas {
       }
     });
     ta.addEventListener('blur', () => {
+      if (Date.now() - state.openedAt < 200) return;
       window.setTimeout(() => {
         if (this._textEditor === state) this.commitTextEditor();
       }, 60);
     });
 
-    ta.focus();
+    window.requestAnimationFrame(() => {
+      if (this._textEditor === state) ta.focus();
+    });
   }
 
   commitTextEditor({ cancel = false } = {}) {

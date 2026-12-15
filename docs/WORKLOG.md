@@ -240,3 +240,21 @@ Nhánh phát triển: `feat/lms-v2` (tách từ commit gốc `854b9a4` trên `ma
   - `node --test tests/js/*.test.mjs`: `17 passed, 0 failed`.
   - Kiểm tra vệ sinh (0 emoji, 0 CDN): `HYGIENE_OK`.
   - `.venv/bin/pytest -q`: `50 passed, 1 warning in 6.33s`.
+
+### Phase 5: Kiểm chứng đầu-cuối (Playwright headless), Migration 002, tài nguyên & dọn dẹp
+- **Các lỗi thực tế phát hiện & sửa trong quá trình E2E + rà soát ảnh chụp**:
+  - `frontend/js/wb/model.js`, `tests/js/pnote_model.test.mjs`: chuẩn hóa khóa gốc `.pnote` v2 là `"version": 2` (khớp `pnote.schema.json` và `backend/boards.py`).
+  - `frontend/js/wb/toolbar.js`, `frontend/css/board.css`: dùng `classList.add('wb-toolbar-wrap')` thay vì ghi đè `.wb-footer`; cố định bố cục `.wb-body.ref-layout` (`align-items: stretch`, `.ref-pane` không sticky trong overlay, tường minh `[hidden] { display: none !important }`); thu gọn `.wb-header` trên `@media (max-width: 600px)` để không cắt nút `Đóng` ở `375px`.
+  - `frontend/js/wb/canvas.js`: sửa xung đột mất tiêu điểm của `.wb-text-editor` khi `pointerup` ngay sau `pointerdown`, tự căn lại khổ A5 (`fitPage`) khi khung nhìn đổi bề rộng > 40px nếu người dùng chưa zoom tay.
+  - `frontend/css/attempt.css`, `frontend/js/components/refpane.js`: thêm `flex-shrink: 0` cho `.ref-pane-header`, sửa biểu thức chiều cao `dock-top` bằng biến không đơn vị `--ref-pct`, tự thích ứng neo Trái/Trên theo kích thước khung nhìn khi chưa khóa tay (`dockManual`).
+  - `frontend/css/base.css`, `frontend/index.html`: nâng `z-index` của `.toast-root` lên `120` (hiển thị trên `.wb-overlay` `90`), thêm favicon SVG inline loại bỏ lỗi 404 `/favicon.ico`.
+- **Kết quả kiểm thử chốt**:
+  - `.venv/bin/pytest -q`: `50 passed, 1 warning in 6.20s`.
+  - `node --test tests/js/*.test.mjs`: `17 passed, 0 failed in 301.14ms`.
+  - Kiểm tra vệ sinh (`frontend/`): `HYGIENE_OK` (0 emoji, 0 CDN).
+  - Playwright headless (`/usr/bin/google-chrome` + `PLAYWRIGHT_NODEJS_PATH=$(which node)`) trên `lms-hub-dev` (`http://127.0.0.1:8201`, 3 viewport `375x812`, `820x1180`, `1280x800`): đạt toàn bộ kịch bản (`initial_load_ms: 1000.0`, nhập `CHEM201`, băng chuyền + không còn `.bottom-bar`, `RefPane` nấc/kéo/đổi neo/nhớ `localStorage`, Bảng viết A5 `559x794` đủ công cụ + trang 2 + tải lại còn nguyên + thanh công cụ 1 tầng cao `54px`/1 hàng trượt ngang trên `375px` + xuất PNG `1118x1588`, đồng bộ chéo thiết bị 2 context + xung đột `409` & khôi phục + mất mạng -> có mạng, nộp bài ra `.md` + `Q02_board.pnote` + `Q02_board_p{1,2}.png` -> dán JSON chấm -> Kết quả hiện ảnh bảng viết, Thư viện tải `.md`/`.pdf`/`.png` + chặn `.exe` + ghi chú Markdown + đổi tên hiển thị + đặt mặc định + xóa mềm/khôi phục + lọc URL + Import lại giữ nguyên `display_title` + tích hợp Môn học/Bài học 3 tầng); `UNEXPECTED_CONSOLE_ERRORS: []`.
+  - Tiền tố `/lms` & Tailscale (`https://vps-las-vegas.tailb2e7d8.ts.net`): `/lms`, `/lms/`, `/lms/api/health`, `/lms/css/{attempt,board,library}.css`, `/lms/js/wb/ui.js`, `/lms/js/views/library.js` đều trả `HTTP 200`.
+  - Thử migration `002_library_boards` trên bản sao `data/lms.db` thật: trước `['001_init']` -> sau `['001_init', '002_library_boards']`, toàn bộ 16 bảng cũ giữ nguyên 100% số dòng (`subjects: 5`, `lessons: 1`, `questions: 2`, `resources: 2`, `attempts: 2`, `answers: 4`, `exports: 3`, `legacy_assignments: 8`, `legacy_subjects: 4`, `mcq_options: 4`, `rubric_criteria: 3`, `sync_logs: 3`, ...), thêm bảng `boards: 0`, `PRAGMA foreign_key_check = []`.
+  - Tài nguyên: `lms-hub-dev` RAM `51.89MiB / 768MiB (6.76%)`, CPU `0.50%`, kích thước image `264.9 MB`, `frontend/` `1.1 MB`.
+  - 9 ảnh chụp màn hình nén (<= 300 KB mỗi ảnh) lưu tại `docs/screens/`: `attempt-{375,820,1280}.png` (45K/53K/110K), `board-{375,820,1280}.png` (34K/49K/64K), `library-{375,820,1280}.png` (64K/136K/124K).
+  - Đã dọn sạch container/image dev (`lms-hub-dev`, `lms-hub:dev`), `data-dev/`, `drive_data_dev/`, `/tmp/pw-venv`, `/tmp/gas-ref`, `/tmp/lms-mig002`, `/tmp/lms-e2e-files`, khởi động lại production `lms-hub` (`GET /api/health` trả `200 OK`, `db_ok: true`, `drive_writable: true`).
