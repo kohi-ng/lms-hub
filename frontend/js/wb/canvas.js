@@ -9,12 +9,15 @@ import {
   clampPointToPage,
   cloneJson,
   constrainPointShift,
+  findItemsInRect,
   getPageSpec,
+  groupBounds,
   hitTestItems,
   isLightColor,
   isPointInPage,
   itemBounds,
   itemDistance,
+  normalizeRect,
   pointWidth,
   resizeItemByBounds,
   round2,
@@ -499,15 +502,17 @@ export class WriteboardCanvas {
     this.viewH = 500;
     this._userZoomed = false;
 
+    this.selectedIndices = [];
     this.selectedIdx = -1;
     this.spacePressed = false;
     this.shiftPressed = false;
 
     this._activePointers = new Map();
     this._pinchStart = null;
-    this._interaction = null; // drawing | erasing | moving | resizing | pointDrag | panning
+    this._interaction = null; // drawing | erasing | moving | resizing | groupResizing | pointDrag | panning | marquee
     this._holdTimer = null;
     this._liveItem = null;
+    this._marqueeRect = null;
     this._eraserPos = null;
     this._textEditor = null;
     this._staticDirty = true;
@@ -542,8 +547,8 @@ export class WriteboardCanvas {
   setDoc(doc, { fit = false } = {}) {
     this.commitTextEditor();
     this.doc = doc;
-    this.selectedIdx = -1;
-    this.onSelectionChange(null, -1);
+    this._marqueeRect = null;
+    this.clearSelection();
     if (fit) this.fitPage();
     else this._clampViewport();
     this.invalidateStatic();
@@ -552,41 +557,89 @@ export class WriteboardCanvas {
   setTool(tool) {
     this.commitTextEditor();
     this.tool = tool;
+    this._marqueeRect = null;
     if (tool !== 'select') {
-      this.selectedIdx = -1;
-      this.onSelectionChange(null, -1);
+      this.clearSelection();
     }
     this._eraserPos = null;
     this._updateCursor();
     this.renderLive();
   }
 
-  getSelectedItem() {
+  hasSelection() {
+    return this.selectedIndices.length > 0;
+  }
+
+  getSelectedItems() {
     const items = this.getPage().items;
-    if (this.selectedIdx >= 0 && this.selectedIdx < items.length) {
-      return items[this.selectedIdx];
+    const out = [];
+    for (const idx of this.selectedIndices) {
+      if (idx >= 0 && idx < items.length) out.push(items[idx]);
     }
-    return null;
+    return out;
+  }
+
+  getSelectedItem() {
+    if (this.selectedIndices.length !== 1) return null;
+    const items = this.getPage().items;
+    const idx = this.selectedIndices[0];
+    return idx >= 0 && idx < items.length ? items[idx] : null;
+  }
+
+  setSelection(indices, { notify = true } = {}) {
+    const len = this.getPage().items.length;
+    const uniq = [...new Set((indices || []).filter((i) => Number.isInteger(i) && i >= 0 && i < len))].sort(
+      (a, b) => a - b
+    );
+    this.selectedIndices = uniq;
+    this.selectedIdx = uniq.length === 1 ? uniq[0] : -1;
+    if (notify) {
+      this.onSelectionChange(this.getSelectedItem(), [...uniq]);
+    }
+    this.renderLive();
+  }
+
+  clearSelection({ notify = true } = {}) {
+    this.selectedIndices = [];
+    this.selectedIdx = -1;
+    if (notify) {
+      this.onSelectionChange(null, []);
+    }
+    this.renderLive();
+  }
+
+  selectAll() {
+    this.commitTextEditor();
+    this.tool = 'select';
+    this._eraserPos = null;
+    this._updateCursor();
+    const len = this.getPage().items.length;
+    this.setSelection(Array.from({ length: len }, (_, i) => i));
   }
 
   restyleSelected(patch) {
-    const item = this.getSelectedItem();
-    if (!item) return false;
-    this.history.push(this.doc, { coalesceKey: `restyle:${this.doc.current}:${this.selectedIdx}`, coalesceMs: 800 });
-    if (patch.c !== undefined) item.c = patch.c;
-    if (patch.w !== undefined) {
-      item.w = item.h ? round2(patch.w * 4) : round2(patch.w);
-    }
-    if (patch.a !== undefined) {
-      item.a = item.h ? Math.min(0.45, round3(patch.a)) : round3(patch.a);
-    }
-    if (patch.f !== undefined && (item.k === 'rect' || item.k === 'ellipse')) {
-      if (patch.f) item.f = true;
-      else delete item.f;
-    }
-    if (patch.b !== undefined && item.k === 'text') {
-      if (patch.b) item.b = true;
-      else delete item.b;
+    const selected = this.getSelectedItems();
+    if (!selected.length) return false;
+    this.history.push(this.doc, {
+      coalesceKey: `restyle:${this.doc.current}:${this.selectedIndices.join(',')}`,
+      coalesceMs: 800,
+    });
+    for (const item of selected) {
+      if (patch.c !== undefined) item.c = patch.c;
+      if (patch.w !== undefined) {
+        item.w = item.h ? round2(patch.w * 4) : round2(patch.w);
+      }
+      if (patch.a !== undefined) {
+        item.a = item.h ? Math.min(0.45, round3(patch.a)) : round3(patch.a);
+      }
+      if (patch.f !== undefined && (item.k === 'rect' || item.k === 'ellipse')) {
+        if (patch.f) item.f = true;
+        else delete item.f;
+      }
+      if (patch.b !== undefined && item.k === 'text') {
+        if (patch.b) item.b = true;
+        else delete item.b;
+      }
     }
     this.invalidateStatic();
     this.onMutate();
@@ -595,11 +648,13 @@ export class WriteboardCanvas {
 
   deleteSelected() {
     const items = this.getPage().items;
-    if (this.selectedIdx < 0 || this.selectedIdx >= items.length) return false;
+    const targets = this.selectedIndices.filter((i) => i >= 0 && i < items.length);
+    if (!targets.length) return false;
     this.history.push(this.doc);
-    items.splice(this.selectedIdx, 1);
-    this.selectedIdx = -1;
-    this.onSelectionChange(null, -1);
+    for (let i = targets.length - 1; i >= 0; i--) {
+      items.splice(targets[i], 1);
+    }
+    this.clearSelection();
     this.invalidateStatic();
     this.onMutate();
     return true;
@@ -859,10 +914,29 @@ export class WriteboardCanvas {
       ctx.restore();
     }
 
-    // Selected item handles
-    const sel = this.getSelectedItem();
-    if (sel) {
-      this._drawSelectionOverlay(ctx, sel);
+    // Selected item(s) handles
+    const selectedItems = this.getSelectedItems();
+    if (selectedItems.length === 1) {
+      this._drawSelectionOverlay(ctx, selectedItems[0]);
+    } else if (selectedItems.length > 1) {
+      this._drawMultiSelectionOverlay(ctx, selectedItems);
+    }
+
+    // Marquee selection rectangle while dragging
+    if (this._marqueeRect) {
+      const r = this._marqueeRect;
+      const [rx, ry] = this.worldToScreen(r.x, r.y);
+      const rw = r.w * this.scale;
+      const rh = r.h * this.scale;
+      ctx.save();
+      ctx.fillStyle = 'rgba(54, 104, 207, 0.12)';
+      ctx.strokeStyle = '#2563eb';
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([5, 4]);
+      ctx.fillRect(rx, ry, rw, rh);
+      ctx.strokeRect(rx, ry, rw, rh);
+      ctx.setLineDash([]);
+      ctx.restore();
     }
 
     // Eraser cursor ring
@@ -956,6 +1030,91 @@ export class WriteboardCanvas {
     ctx.restore();
   }
 
+  _getGroupHandlePoints(bounds) {
+    const pad = 6 / this.scale;
+    const x1 = bounds.x - pad;
+    const y1 = bounds.y - pad;
+    const x2 = bounds.x + bounds.w + pad;
+    const y2 = bounds.y + bounds.h + pad;
+    const mx = (x1 + x2) * 0.5;
+    const my = (y1 + y2) * 0.5;
+    return [
+      { id: 'nw', x: x1, y: y1 },
+      { id: 'n', x: mx, y: y1 },
+      { id: 'ne', x: x2, y: y1 },
+      { id: 'e', x: x2, y: my },
+      { id: 'se', x: x2, y: y2 },
+      { id: 's', x: mx, y: y2 },
+      { id: 'sw', x: x1, y: y2 },
+      { id: 'w', x: x1, y: my },
+    ];
+  }
+
+  _hitGroupHandle(bounds, sx, sy) {
+    const handles = this._getGroupHandlePoints(bounds);
+    const tol = Math.max(12, HANDLE_PX + 4);
+    for (const h of handles) {
+      const [hx, hy] = this.worldToScreen(h.x, h.y);
+      if (Math.hypot(sx - hx, sy - hy) <= tol) return h.id;
+    }
+    return null;
+  }
+
+  _drawMultiSelectionOverlay(ctx, items) {
+    const gb = groupBounds(items);
+    if (!gb) return;
+    ctx.save();
+    // Subtle per-item bounds highlight
+    ctx.strokeStyle = 'rgba(37, 99, 235, 0.42)';
+    ctx.lineWidth = 1;
+    for (const it of items) {
+      const ib = itemBounds(it);
+      const [ix, iy] = this.worldToScreen(ib.x, ib.y);
+      ctx.strokeRect(ix - 2, iy - 2, ib.w * this.scale + 4, ib.h * this.scale + 4);
+    }
+
+    // Outer dashed group box
+    const [gx, gy] = this.worldToScreen(gb.x, gb.y);
+    const gw = gb.w * this.scale;
+    const gh = gb.h * this.scale;
+    ctx.strokeStyle = '#2563eb';
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([5, 4]);
+    ctx.strokeRect(gx - 6, gy - 6, gw + 12, gh + 12);
+    ctx.setLineDash([]);
+
+    // Group resize handles
+    const handles = this._getGroupHandlePoints(gb);
+    const half = HANDLE_PX * 0.5;
+    for (const h of handles) {
+      const [hx, hy] = this.worldToScreen(h.x, h.y);
+      ctx.fillStyle = '#ffffff';
+      ctx.strokeStyle = '#2563eb';
+      ctx.lineWidth = 1.6;
+      ctx.fillRect(hx - half, hy - half, HANDLE_PX, HANDLE_PX);
+      ctx.strokeRect(hx - half, hy - half, HANDLE_PX, HANDLE_PX);
+    }
+
+    // Selection count pill badge
+    const label = `${items.length} đối tượng`;
+    ctx.font = '600 11px system-ui, -apple-system, sans-serif';
+    const textW = ctx.measureText(label).width;
+    const badgeW = textW + 12;
+    const badgeH = 20;
+    const bx = Math.max(4, gx - 6);
+    const by = gy - 6 - badgeH - 4 >= 4 ? gy - 6 - badgeH - 4 : gy + gh + 10;
+    ctx.fillStyle = '#2563eb';
+    ctx.beginPath();
+    ctx.roundRect?.(bx, by, badgeW, badgeH, 6);
+    if (!ctx.roundRect) ctx.rect(bx, by, badgeW, badgeH);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, bx + 6, by + badgeH * 0.5);
+    ctx.restore();
+  }
+
   _hitHandle(item, sx, sy) {
     const handles = this._getHandlePoints(item);
     const tol = Math.max(12, HANDLE_PX + 4);
@@ -1039,6 +1198,7 @@ export class WriteboardCanvas {
       const spec = getPageSpec(this.doc);
 
       if (this.tool === 'select') {
+        const items = this.getPage().items;
         const currentSel = this.getSelectedItem();
         if (currentSel) {
           const hid = this._hitHandle(currentSel, sx, sy);
@@ -1064,13 +1224,45 @@ export class WriteboardCanvas {
             }
             return;
           }
+        } else if (this.selectedIndices.length > 1) {
+          const selItems = this.getSelectedItems();
+          const gb = groupBounds(selItems);
+          if (gb) {
+            const hid = this._hitGroupHandle(gb, sx, sy);
+            if (hid) {
+              const origItems = new Map();
+              for (const idx of this.selectedIndices) {
+                origItems.set(idx, { item: cloneJson(items[idx]), bounds: itemBounds(items[idx]) });
+              }
+              this._interaction = {
+                type: 'groupResizing',
+                pointerId: e.pointerId,
+                handle: hid,
+                origBounds: gb,
+                origItems,
+                snapshot: cloneJson(this.doc),
+                moved: false,
+              };
+              return;
+            }
+          }
         }
-        const hitIdx = hitTestItems(this.getPage().items, wx, wy, 10 / this.scale);
-        this.selectedIdx = hitIdx;
-        const hitItem = this.getSelectedItem();
-        this.onSelectionChange(hitItem, hitIdx);
-        this.renderLive();
-        if (hitItem) {
+
+        const additive = Boolean(e.shiftKey || this.shiftPressed);
+        const hitIdx = hitTestItems(items, wx, wy, 10 / this.scale);
+        if (hitIdx >= 0) {
+          if (additive) {
+            const next = this.selectedIndices.includes(hitIdx)
+              ? this.selectedIndices.filter((i) => i !== hitIdx)
+              : [...this.selectedIndices, hitIdx];
+            this.setSelection(next);
+            return;
+          }
+          if (!this.selectedIndices.includes(hitIdx)) {
+            this.setSelection([hitIdx]);
+          } else {
+            this.renderLive();
+          }
           this._interaction = {
             type: 'moving',
             pointerId: e.pointerId,
@@ -1079,7 +1271,40 @@ export class WriteboardCanvas {
             snapshot: cloneJson(this.doc),
             moved: false,
           };
+          return;
         }
+
+        // Click inside an active multi-selection group box moves the whole group
+        if (!additive && this.selectedIndices.length > 1) {
+          const gb = groupBounds(this.getSelectedItems());
+          if (gb && wx >= gb.x && wx <= gb.x + gb.w && wy >= gb.y && wy <= gb.y + gb.h) {
+            this._interaction = {
+              type: 'moving',
+              pointerId: e.pointerId,
+              lastWx: wx,
+              lastWy: wy,
+              snapshot: cloneJson(this.doc),
+              moved: false,
+            };
+            return;
+          }
+        }
+
+        // Start marquee rectangle selection on empty canvas
+        const baseIndices = additive ? [...this.selectedIndices] : [];
+        if (!additive) {
+          this.setSelection([]);
+        }
+        this._marqueeRect = normalizeRect(wx, wy, wx, wy);
+        this._interaction = {
+          type: 'marquee',
+          pointerId: e.pointerId,
+          startWx: wx,
+          startWy: wy,
+          additive,
+          baseIndices,
+        };
+        this.renderLive();
         return;
       }
 
@@ -1225,19 +1450,65 @@ export class WriteboardCanvas {
         return;
       }
 
+      if (this._interaction.type === 'marquee') {
+        this._marqueeRect = normalizeRect(this._interaction.startWx, this._interaction.startWy, wx, wy);
+        const hits = findItemsInRect(this.getPage().items, this._marqueeRect);
+        const merged = this._interaction.additive ? [...this._interaction.baseIndices, ...hits] : hits;
+        this.setSelection(merged, { notify: false });
+        return;
+      }
+
       if (this._interaction.type === 'moving') {
-        const item = this.getSelectedItem();
-        if (!item) return;
+        const selected = this.getSelectedItems();
+        if (!selected.length) return;
+        const gb = groupBounds(selected);
+        if (!gb) return;
         const rawDx = wx - this._interaction.lastWx;
         const rawDy = wy - this._interaction.lastWy;
-        const [dx, dy] = clampMoveDelta(itemBounds(item), rawDx, rawDy, spec);
+        const [dx, dy] = clampMoveDelta(gb, rawDx, rawDy, spec);
         if (Math.abs(dx) > 0.01 || Math.abs(dy) > 0.01) {
-          translateItem(item, dx, dy);
+          for (const item of selected) {
+            translateItem(item, dx, dy);
+          }
           this._interaction.moved = true;
           this.invalidateStatic();
         }
         this._interaction.lastWx = wx;
         this._interaction.lastWy = wy;
+        return;
+      }
+
+      if (this._interaction.type === 'groupResizing') {
+        const ob = this._interaction.origBounds;
+        const [cx, cy] = clampPointToPage(wx, wy, spec);
+        let x1 = ob.x;
+        let y1 = ob.y;
+        let x2 = ob.x + ob.w;
+        let y2 = ob.y + ob.h;
+        const h = this._interaction.handle;
+        if (h.includes('w')) x1 = Math.min(cx, x2 - 16);
+        if (h.includes('e')) x2 = Math.max(cx, x1 + 16);
+        if (h.includes('n')) y1 = Math.min(cy, y2 - 16);
+        if (h.includes('s')) y2 = Math.max(cy, y1 + 16);
+        const newW = Math.max(16, x2 - x1);
+        const newH = Math.max(16, y2 - y1);
+        const scaleX = ob.w > 1e-4 ? newW / ob.w : 1;
+        const scaleY = ob.h > 1e-4 ? newH / ob.h : 1;
+        const pageItems = this.getPage().items;
+        for (const [idx, entry] of this._interaction.origItems.entries()) {
+          const ib = entry.bounds;
+          const rebuilt = cloneJson(entry.item);
+          const subNew = {
+            x: x1 + (ib.x - ob.x) * scaleX,
+            y: y1 + (ib.y - ob.y) * scaleY,
+            w: Math.max(4, ib.w * scaleX),
+            h: Math.max(4, ib.h * scaleY),
+          };
+          resizeItemByBounds(rebuilt, ib, subNew);
+          pageItems[idx] = rebuilt;
+        }
+        this._interaction.moved = true;
+        this.invalidateStatic();
         return;
       }
 
@@ -1375,7 +1646,19 @@ export class WriteboardCanvas {
         return;
       }
 
-      if (inter.type === 'moving' || inter.type === 'resizing' || inter.type === 'pointDrag') {
+      if (inter.type === 'marquee') {
+        const rect = this._marqueeRect;
+        this._marqueeRect = null;
+        const tiny = !rect || (rect.w * this.scale < 4 && rect.h * this.scale < 4);
+        if (tiny) {
+          this.setSelection(inter.additive ? inter.baseIndices : []);
+        } else {
+          this.setSelection(this.selectedIndices);
+        }
+        return;
+      }
+
+      if (inter.type === 'moving' || inter.type === 'resizing' || inter.type === 'groupResizing' || inter.type === 'pointDrag') {
         if (inter.moved) {
           this.history.push(inter.snapshot);
           this.onMutate();
@@ -1406,7 +1689,7 @@ export class WriteboardCanvas {
       const [wx, wy] = this.screenToWorld(e.clientX, e.clientY);
       const hitIdx = hitTestItems(this.getPage().items, wx, wy, 10 / this.scale);
       if (hitIdx >= 0 && this.getPage().items[hitIdx].k === 'text') {
-        this.selectedIdx = hitIdx;
+        this.setSelection([hitIdx]);
         this.openTextEditor(this.getPage().items[hitIdx], hitIdx);
       }
     };
@@ -1478,17 +1761,30 @@ export class WriteboardCanvas {
     const items = this.getPage().items;
     const radius = (8 + this.width * 1.2) / this.scale;
     let changed = false;
+    let selChanged = false;
     for (let i = items.length - 1; i >= 0; i--) {
       if (itemDistance(items[i], wx, wy) <= radius) {
         items.splice(i, 1);
-        if (this.selectedIdx === i) {
-          this.selectedIdx = -1;
-          this.onSelectionChange(null, -1);
-        } else if (this.selectedIdx > i) {
-          this.selectedIdx -= 1;
+        if (this.selectedIndices.length) {
+          const next = [];
+          for (const idx of this.selectedIndices) {
+            if (idx === i) {
+              selChanged = true;
+            } else if (idx > i) {
+              next.push(idx - 1);
+              selChanged = true;
+            } else {
+              next.push(idx);
+            }
+          }
+          this.selectedIndices = next;
+          this.selectedIdx = next.length === 1 ? next[0] : -1;
         }
         changed = true;
       }
+    }
+    if (selChanged) {
+      this.onSelectionChange(this.getSelectedItem(), [...this.selectedIndices]);
     }
     if (changed) {
       if (this._interaction) this._interaction.erasedAny = true;
@@ -1555,8 +1851,7 @@ export class WriteboardCanvas {
       if (!text) {
         this.history.push(this.doc);
         items.splice(st.existingIdx, 1);
-        this.selectedIdx = -1;
-        this.onSelectionChange(null, -1);
+        this.clearSelection();
       } else if (text !== st.existingItem.t) {
         this.history.push(this.doc);
         st.existingItem.t = text;

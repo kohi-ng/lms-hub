@@ -243,20 +243,58 @@
   padding: 4px 0;
 }
 
-/* Phase 6: Zen hides the two navigation rows while keeping a keyboard-accessible reveal edge. */
+/* Phase 6: Zen hides the two navigation rows completely off-screen while keeping a keyboard-accessible reveal edge. */
 html.zen {
   --header-h: 0px;
 }
 
-html.zen .topbar,
+html.zen .page-main {
+  padding-top: 10px;
+}
+
+html.zen .topbar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 56px;
+  z-index: 65;
+  transform: translateY(calc(-100% - 8px));
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: transform 160ms ease, opacity 160ms ease, visibility 0s linear 160ms;
+}
+
 html.zen .attempt-topbar {
-  transition: transform 160ms ease;
-  transform: translateY(-100%);
+  position: fixed;
+  top: 56px;
+  left: 0;
+  right: 0;
+  z-index: 64;
+  margin: 0;
+  border-radius: 0;
+  border-left: none;
+  border-right: none;
+  box-shadow: var(--shadow-md);
+  transform: translateY(calc(-100% - 64px));
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: transform 160ms ease, opacity 160ms ease, visibility 0s linear 160ms;
 }
 
 html.zen.zen-reveal .topbar,
 html.zen.zen-reveal .attempt-topbar {
   transform: translateY(0);
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition: transform 160ms ease, opacity 160ms ease, visibility 0s linear 0s;
+}
+
+html.zen.zen-reveal .zen-hotzone {
+  pointer-events: none;
 }
 
 html.zen .q-rail-mount {

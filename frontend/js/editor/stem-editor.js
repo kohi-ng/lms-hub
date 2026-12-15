@@ -73,7 +73,11 @@ export function mountStemEditor(root, { value = '', onChange = () => {}, onSave 
   function toggleHelp(open = helpPopover.hidden) {
     helpPopover.hidden = !open;
     helpButton.setAttribute('aria-expanded', open ? 'true' : 'false');
-    if (!open) helpButton.focus();
+    if (open) {
+      helpPopover.style.top = `${helpButton.offsetTop + helpButton.offsetHeight + 4}px`;
+    } else {
+      helpButton.focus();
+    }
   }
 
   function onHelpClick(e) {

@@ -253,6 +253,10 @@
   gap: 4px;
 }
 
+.wb-dock-switch {
+  display: none;
+}
+
 .wb-header-pages .btn {
   min-width: 40px;
   min-height: 40px;
@@ -341,16 +345,6 @@
   -webkit-overflow-scrolling: touch;
 }
 
-.wb-dock-grip,
-.wb-dock-current {
-  display: none;
-}
-
-.wb-footer.is-pen-down {
-  pointer-events: none;
-  opacity: 0.35;
-}
-
 .wb-toolbar-track::-webkit-scrollbar {
   display: none;
 }
@@ -401,6 +395,16 @@
   background: var(--accent-soft);
   border-color: var(--accent);
   color: var(--accent);
+}
+
+.wb-tb-btn.wb-tb-danger {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 35%, transparent);
+  background: var(--danger-soft);
+}
+
+.wb-tb-btn.wb-tb-danger:hover:not(:disabled) {
+  border-color: var(--danger);
 }
 
 .wb-tb-btn:disabled {
@@ -593,193 +597,192 @@
 
 @media (min-width: 700px) {
   .wb-main-pane {
-    padding: 0 0 0 0;
-  }
-
-  .wb-main-pane.wb-dock-left { padding-left: 72px; }
-  .wb-main-pane.wb-dock-right { padding-right: 72px; }
-  .wb-main-pane.wb-dock-top { padding-top: 72px; }
-  .wb-main-pane.wb-dock-bottom { padding-bottom: 72px; }
-
-  .wb-header-pages { display: flex; }
-  .wb-header-pages .btn { min-height: 40px; }
-  .wb-footer.is-floating {
-    z-index: 12;
-    display: block;
-    width: 64px;
-    height: min(72dvh, 620px);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-    box-shadow: var(--shadow);
-    overflow: hidden;
-    top: var(--wb-dock-offset, 50%);
-    bottom: auto;
-    left: auto;
-    right: 8px;
-    transform: translateY(-50%);
-  }
-
-  .wb-footer.is-floating.wb-dock-left {
-    left: 8px;
-    right: auto;
-  }
-
-  .wb-footer.is-floating.wb-dock-top,
-  .wb-footer.is-floating.wb-dock-bottom {
-    display: flex;
-    align-items: center;
-    width: min(760px, calc(100% - 24px));
-    height: 64px;
-    left: var(--wb-dock-offset, 50%);
-    right: auto;
-    transform: translateX(-50%);
-  }
-
-  .wb-footer.is-floating.wb-dock-top {
-    top: 8px;
-  }
-
-  .wb-footer.is-floating.wb-dock-bottom {
-    top: auto;
-    bottom: 8px;
-  }
-
-  .wb-dock-grip {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 100%;
-    height: 36px;
-    border: 0;
-    border-bottom: 1px solid var(--border);
-    background: var(--surface-2);
-    color: var(--text-muted);
-    cursor: grab;
-    touch-action: none;
-  }
-
-  .wb-dock-grip:active { cursor: grabbing; }
-  .wb-dock-grip .icon { width: 20px; height: 20px; }
-  .wb-footer.is-floating.wb-dock-left .wb-dock-grip .icon,
-  .wb-footer.is-floating.wb-dock-right .wb-dock-grip .icon { transform: rotate(90deg); }
-
-  .wb-footer.is-floating .wb-toolbar-track {
-    position: absolute;
-    inset: 36px 0 0;
-    height: auto;
-    padding: 4px 2px;
-    flex-direction: column;
-    align-items: stretch;
-    gap: 3px;
-    overflow-x: hidden;
-    overflow-y: auto;
-    scroll-snap-type: y proximity;
-  }
-
-  .wb-footer.is-floating .wb-tb-group,
-  .wb-footer.is-floating .wb-tb-colors {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 2px;
-  }
-
-  .wb-footer.is-floating .wb-tb-sep {
-    width: 28px;
-    height: 1px;
-    align-self: center;
-    margin: 1px 0;
-  }
-
-  .wb-footer.is-floating .wb-tb-btn {
-    width: 100%;
-    min-width: 40px;
-    height: 40px;
-    min-height: 40px;
-    padding: 0 3px;
-  }
-
-  .wb-footer.is-floating .wb-swatch {
-    align-self: center;
-    width: 40px;
-    height: 40px;
-  }
-
-  .wb-footer.is-floating .wb-width-stepper { width: 100%; height: 36px; }
-  .wb-footer.is-floating .wb-step-btn { width: 18px; padding: 0; }
-  .wb-footer.is-floating .wb-step-val { min-width: 16px; }
-
-  .wb-footer.is-floating.wb-dock-top .wb-dock-grip,
-  .wb-footer.is-floating.wb-dock-bottom .wb-dock-grip {
-    width: 36px;
-    height: 100%;
-    flex: 0 0 36px;
-    border-right: 1px solid var(--border);
-    border-bottom: 0;
-  }
-
-  .wb-footer.is-floating.wb-dock-top .wb-toolbar-track,
-  .wb-footer.is-floating.wb-dock-bottom .wb-toolbar-track {
-    position: static;
-    height: 100%;
-    flex-direction: row;
-    align-items: center;
-    gap: 6px;
-    padding: 0 6px;
-    overflow-x: auto;
-    overflow-y: hidden;
-    scroll-snap-type: x proximity;
-  }
-
-  .wb-footer.is-floating.wb-dock-top .wb-tb-group,
-  .wb-footer.is-floating.wb-dock-bottom .wb-tb-group,
-  .wb-footer.is-floating.wb-dock-top .wb-tb-colors,
-  .wb-footer.is-floating.wb-dock-bottom .wb-tb-colors {
-    flex-direction: row;
-    align-items: center;
-  }
-
-  .wb-footer.is-floating.wb-dock-top .wb-tb-sep,
-  .wb-footer.is-floating.wb-dock-bottom .wb-tb-sep {
-    width: 1px;
-    height: 24px;
-    margin: 0 2px;
-  }
-
-  .wb-footer.is-floating.wb-dock-top .wb-tb-btn,
-  .wb-footer.is-floating.wb-dock-bottom .wb-tb-btn { width: auto; padding-inline: 7px; }
-
-  .wb-footer.is-floating.wb-dock-top .wb-swatch,
-  .wb-footer.is-floating.wb-dock-bottom .wb-swatch { width: 40px; height: 40px; }
-
-  .wb-footer.is-floating [data-group="pages"] { display: none; }
-
-  .wb-footer.is-floating.is-collapsed {
-    width: 40px;
-    height: 40px;
-    border-radius: 50%;
-    overflow: hidden;
-  }
-
-  .wb-footer.is-floating.is-collapsed .wb-dock-grip,
-  .wb-footer.is-floating.is-collapsed .wb-toolbar-track { display: none; }
-
-  .wb-footer.is-floating.is-collapsed .wb-dock-current {
-    display: inline-flex;
-    width: 40px;
-    height: 40px;
-    align-items: center;
-    justify-content: center;
     padding: 0;
-    border: 0;
+  }
+
+  .wb-main-pane.wb-dock-top {
+    flex-direction: column;
+  }
+
+  .wb-main-pane.wb-dock-right {
+    flex-direction: row;
+  }
+
+  .wb-header-pages {
+    display: flex;
+  }
+
+  .wb-header-pages .btn {
+    min-width: 34px;
+    min-height: 34px;
+    padding-inline: 8px;
+  }
+
+  .wb-dock-switch {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--surface-2);
+  }
+
+  .wb-dock-switch .btn {
+    min-height: 30px;
+    padding: 0 8px;
+    border: none;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 0.78rem;
+  }
+
+  .wb-dock-switch .btn.is-active {
     background: var(--surface);
     color: var(--accent);
-    cursor: pointer;
+    box-shadow: var(--shadow-sm);
   }
 
-  .wb-palette-grid {
-    display: grid;
-    grid-template-columns: repeat(5, 40px);
+  .wb-footer.wb-dock-top::before,
+  .wb-footer.wb-dock-top::after,
+  .wb-footer.wb-dock-right::before,
+  .wb-footer.wb-dock-right::after {
+    display: none;
+  }
+
+  .wb-footer.wb-dock-top [data-group="pages"],
+  .wb-footer.wb-dock-top [data-sep="pages"],
+  .wb-footer.wb-dock-right [data-group="pages"],
+  .wb-footer.wb-dock-right [data-sep="pages"] {
+    display: none;
+  }
+
+  /* Mode 1: Fixed full toolbar docked cleanly at the TOP of the canvas */
+  .wb-footer.wb-dock-top {
+    order: -1;
+    position: relative;
+    inset: auto;
+    width: 100%;
+    height: auto;
+    min-height: 46px;
+    border-top: none;
+    border-bottom: 1px solid var(--border);
+    overflow: visible;
+  }
+
+  .wb-footer.wb-dock-top .wb-toolbar-track {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    height: auto;
+    padding: 6px 10px;
+    gap: 6px;
+    overflow: visible;
+  }
+
+  .wb-footer.wb-dock-top .wb-tb-group {
+    flex-wrap: wrap;
+  }
+
+  /* Mode 2: Fixed full 2-column toolbar docked cleanly on the RIGHT of the canvas */
+  .wb-footer.wb-dock-right {
+    order: 1;
+    position: relative;
+    inset: auto;
+    flex: 0 0 100px;
+    width: 100px;
+    height: 100%;
+    border-top: none;
+    border-left: 1px solid var(--border);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .wb-footer.wb-dock-right .wb-toolbar-track {
+    flex: 1 1 auto;
+    height: 100%;
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: stretch;
     gap: 8px;
-    padding: 8px;
+    padding: 8px 6px;
+    overflow-y: auto;
+    overflow-x: hidden;
+    scrollbar-width: thin;
+    scroll-snap-type: none;
+  }
+
+  .wb-footer.wb-dock-right [data-group="tools"] {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px;
+  }
+
+  .wb-footer.wb-dock-right .wb-tb-colors {
+    display: grid;
+    grid-template-columns: repeat(3, 24px);
+    justify-content: center;
+    gap: 6px;
+    padding: 2px 0;
+  }
+
+  .wb-footer.wb-dock-right [data-group="style"] {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 5px;
+  }
+
+  .wb-footer.wb-dock-right .wb-width-stepper {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .wb-footer.wb-dock-right .wb-step-btn {
+    width: 24px;
+    padding: 0;
+  }
+
+  .wb-footer.wb-dock-right .wb-step-val {
+    min-width: 18px;
+  }
+
+  .wb-footer.wb-dock-right [data-group="history"] {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px;
+  }
+
+  .wb-footer.wb-dock-right [data-group="more"] {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+  }
+
+  .wb-footer.wb-dock-right .wb-tb-btn {
+    width: 100%;
+    min-width: 0;
+    height: 36px;
+    padding: 0 4px;
+  }
+
+  .wb-footer.wb-dock-right .wb-tb-sep {
+    width: 100%;
+    height: 1px;
+    margin: 0;
+  }
+
+  .wb-overlay.wb-mode-top .wb-popover {
+    top: 102px;
+    right: 12px;
+    bottom: auto;
+  }
+
+  .wb-overlay.wb-mode-right .wb-popover {
+    right: 112px;
+    bottom: 12px;
+    top: auto;
   }
 }

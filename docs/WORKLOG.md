@@ -307,3 +307,21 @@ Nhánh phát triển: `feat/lms-v2` (tách từ commit gốc `854b9a4` trên `ma
     `ui3-overview-{375,820,1280}.png`, `ui3-editor-{375,820,1280}.png`, `ui3-formula-{375,820,1280}.png`, `ui3-docs-{375,820,1280}.png`, `ui3-zen-{375,820,1280}.png`.
   - Tài nguyên đo thật trên `lms-hub-dev`: CPU `0.28%`, RAM `43.12MiB / 768MiB (5.62%)`.
   - Đã dọn sạch container/image dev (`lms-hub-dev`, `lms-hub:dev`), `data-dev/`, `drive_data_dev/`, `/tmp/pw-venv`, `/tmp/lms-e2e-files`, `docs/CODEX_HANDOFF_UI3.md` và khởi động lại container production `lms-hub` (`GET http://127.0.0.1:8201/api/health` trả `200 OK`).
+
+---
+
+## Tinh chỉnh UX sau triển khai v3 (`fix/ui3-polish`, 2026-12-15)
+
+- **Nhánh**: `fix/ui3-polish` tách từ `main` (`7670632`).
+- **Các thay đổi đã thực hiện**:
+  - **Chế độ Zen không còn lộ thanh trên** (`frontend/css/attempt.css`): tách `.topbar` (`height: 56px`) và `.attempt-topbar` (`top: 56px`) ra `position: fixed` khi bật `html.zen`, ẩn hoàn toàn khỏi khung hình (`transform`, `opacity: 0`, `visibility: hidden`, `pointer-events: none`), trượt xuống xếp tầng sạch sẽ khi kích hoạt `zen-reveal`, đồng thời tắt bắt chuột trên `.zen-hotzone` khi thanh đang mở.
+  - **Bỏ thanh trượt ngang ở hộp công cụ soạn thảo STEM** (`frontend/css/editor.css`, `frontend/js/editor/stem-editor.js`): chuyển `.stem-toolbar` sang `flex-wrap: wrap; overflow: visible;` với kích thước nút gọn hơn và tự tính `top` cho `.stem-help-popover` theo chiều cao thực tế của thanh công cụ.
+  - **Sửa lỗi cắt và không cuộn được công thức ở dưới trong khung Công thức** (`frontend/css/editor.css`, `frontend/js/editor/formula-menu.js`): chuyển `.formula-popover` sang `display: flex; flex-direction: column; overflow: hidden;`, cố định `grid-template-rows: minmax(0, 1fr)` cho `.formula-miller` và `min-height: 0; height: 100%; overflow-y: auto;` cho từng `.formula-col` (và `.formula-mobile-list` trên `< 700px`), gọi `place()` sau `render()` đo chiều cao thực để không tràn đáy khung nhìn.
+  - **Thanh công cụ Bảng viết cố định 2 chế độ (`Trên` / `Phải`), bỏ nút kéo nổi** (`frontend/js/wb/dock.js`, `frontend/js/wb/toolbar.js`, `frontend/js/wb/ui.js`, `frontend/css/board.css`, `frontend/js/icons.js`): gỡ hoàn toàn `.wb-dock-grip`, `.wb-dock-current` và chế độ thu gọn 4 màu; dàn đủ 8 công cụ và toàn bộ 9 ô màu + màu gần đây trong thanh cố định không che canvas (`wb-dock-top` dàn ngang phía trên hoặc `wb-dock-right` dạng cột 2 làn `100px` bên phải), chuyển nhanh bằng cặp nút `Trên | Phải` trên thanh tiêu đề (lưu `localStorage`), giữ nguyên thanh đáy 1 tầng `54px` trên điện thoại `< 700px`.
+  - **Khoanh/kéo vùng chữ nhật chọn nhiều đối tượng trên Bảng viết** (`frontend/js/wb/model.js`, `frontend/js/wb/canvas.js`, `frontend/js/wb/toolbar.js`, `frontend/js/wb/ui.js`): kéo trên vùng trống khi bật công cụ Chọn (`V`) để vẽ khung chữ nhật nét đứt chọn đồng thời nhiều nét/hình/chữ (hỗ trợ `Shift` thêm/bớt, `Ctrl+A` chọn tất cả), di chuyển nhóm kẹp trong trang A5, đổi cỡ nhóm theo tỷ lệ, đổi màu/độ dày/độ mờ hàng loạt, nút xóa đối tượng chọn ngay trên thanh công cụ và hoàn tác 1 bước.
+  - **Cập nhật unit test** (`tests/js/dock_geometry.test.mjs`, `tests/js/pnote_model.test.mjs`).
+- **Kết quả kiểm chứng**:
+  - `.venv/bin/pytest -q`: `50 passed, 1 warning in 6.74s`.
+  - `node --test tests/js/*.test.mjs`: `66 passed, 0 failed in 1652.26ms`.
+  - `node --check`, vệ sinh (`HYGIENE_OK`, 0 emoji, 0 CDN) và đường dẫn bảo vệ (`PROTECTED_PATHS_CLEAN`): đạt.
+  - Playwright headless trên server cô lập cổng `8209` (3 viewport `1280x800`, `820x1180`, `375x812`): đạt toàn bộ 5 kịch bản (0 console error, 0 failed request, 0 tràn ngang), đã rà soát trực quan 6 ảnh chụp và dọn sạch `/tmp/ui3-polish-e2e`, `/tmp/pw-venv`. Container production `lms-hub` trên `8201` hoạt động liên tục không gián đoạn.

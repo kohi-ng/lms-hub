@@ -24,11 +24,6 @@ export { renderPageThumb, exportPagePng };
 
 const PEN_ONLY_KEY = 'lms_wb_pen_only_v1';
 const SMOOTH_KEY = 'lms_wb_smooth_v1';
-const DOCK_TOOL_ICONS = {
-  select: 'cursor', pen: 'pen', highlighter: 'highlighter', eraser: 'eraser',
-  line: 'line', arrow: 'arrow', rect: 'rect', ellipse: 'ellipse', text: 'type',
-  ruler: 'ruler', protractor: 'protractor',
-};
 
 const STATUS_META = {
   synced: { text: 'Đã đồng bộ', cls: 'chip-ok' },
@@ -251,10 +246,15 @@ export async function openBoard(ctx) {
       <div class="wb-header-right">
         <div class="wb-header-pages" role="group" aria-label="Điều hướng trang và thu phóng">
           <button class="btn btn-sm btn-ghost" type="button" data-page-command="prev" aria-label="Trang trước" title="Trang trước">${icon('chevronLeft')}</button>
-          <span class="wb-header-page-count small muted" data-role="page-label">Trang 1/1</span>
+          <button class="btn btn-sm btn-ghost wb-header-page-count" type="button" data-page-command="menu" data-role="page-label" title="Tùy chọn trang">1/1</button>
           <button class="btn btn-sm btn-ghost" type="button" data-page-command="next" aria-label="Trang sau" title="Trang sau">${icon('chevronRight')}</button>
+          <button class="btn btn-sm btn-ghost" type="button" data-page-command="add" aria-label="Thêm trang mới" title="Thêm trang mới">${icon('plus')}</button>
           <button class="btn btn-sm" type="button" data-zoom-command="fit" title="Vừa trang">Vừa</button>
           <button class="btn btn-sm" type="button" data-zoom-command="100" title="Thu phóng 100%">100%</button>
+        </div>
+        <div class="wb-dock-switch" role="group" aria-label="Vị trí thanh công cụ">
+          <button class="btn btn-sm" type="button" data-dock-mode="top" aria-pressed="true" title="Gắn thanh công cụ lên trên">${icon('panelTop')} <span>Trên</span></button>
+          <button class="btn btn-sm" type="button" data-dock-mode="right" aria-pressed="false" title="Gắn thanh công cụ bên phải">${icon('panelRight')} <span>Phải</span></button>
         </div>
         <button class="btn btn-sm wb-zen-btn" type="button" data-action="toggle-zen" aria-pressed="${isZen()}" title="Bật/tắt chế độ Zen (Alt+Z)">${icon('maximize')} <span>Zen</span></button>
         <button class="btn btn-sm" type="button" data-action="export-png">${icon('image')} Xuất ảnh</button>
@@ -287,6 +287,9 @@ export async function openBoard(ctx) {
   const toolbarHostEl = overlay.querySelector('[data-role="toolbar-host"]');
   const headerPrevPageBtn = overlay.querySelector('[data-page-command="prev"]');
   const headerNextPageBtn = overlay.querySelector('[data-page-command="next"]');
+  const headerAddPageBtn = overlay.querySelector('[data-page-command="add"]');
+  const headerPageMenuBtn = overlay.querySelector('[data-page-command="menu"]');
+  const dockModeButtons = [...overlay.querySelectorAll('[data-dock-mode]')];
 
   // Mount reusable RefPane with default tab "Đề bài" (collapsed by default on portrait phone)
   let refPane = null;
@@ -374,10 +377,12 @@ export async function openBoard(ctx) {
       syncUiFromDoc();
       syncMgr.markChanged(canvas.doc, canvas.getViewState());
     },
-    onSelectionChange: (item) => {
-      if (item) {
+    onSelectionChange: (item, indices = []) => {
+      const count = Array.isArray(indices) ? indices.length : (item ? 1 : 0);
+      if (count === 1 && item) {
         toolbar?.update({
           selectedKind: item.k,
+          selectedCount: 1,
           color: item.c || canvas.color,
           width: item.h ? Math.max(1, Math.round((item.w || 12) / 4)) : Math.round(item.w || canvas.width),
           alpha: item.a ?? canvas.alpha,
@@ -387,6 +392,7 @@ export async function openBoard(ctx) {
       } else {
         toolbar?.update({
           selectedKind: null,
+          selectedCount: count,
           color: canvas.color,
           width: canvas.width,
           alpha: canvas.alpha,
@@ -421,12 +427,7 @@ export async function openBoard(ctx) {
     pageLabelEl.textContent = `${cur + 1}/${total}`;
     headerPrevPageBtn.disabled = cur <= 0;
     headerNextPageBtn.disabled = cur >= total - 1;
-    const currentToolBtn = toolbarHostEl.querySelector('[data-role="dock-current"]');
-    if (currentToolBtn) {
-      currentToolBtn.innerHTML = icon(DOCK_TOOL_ICONS[canvas.tool] || 'pen');
-      currentToolBtn.setAttribute('aria-label', `Mở hộp công cụ. Công cụ hiện tại: ${canvas.tool}`);
-      currentToolBtn.title = `Mở hộp công cụ: ${canvas.tool}`;
-    }
+    if (headerAddPageBtn) headerAddPageBtn.disabled = total >= MAX_PAGES;
 
     if (total > 1) {
       pageDotsEl.hidden = false;
@@ -458,6 +459,7 @@ export async function openBoard(ctx) {
         bgColor: page.bg?.color || '#ffffff',
         bgPattern: page.bg?.pattern || 'grid',
         selectedKind: canvas.getSelectedItem()?.k || null,
+        selectedCount: canvas.selectedIndices.length,
       },
       { scrollTool }
     );
@@ -468,7 +470,22 @@ export async function openBoard(ctx) {
     if (next === canvas.doc.current) return;
     canvas.commitTextEditor();
     canvas.doc.current = next;
-    canvas.selectedIdx = -1;
+    canvas.clearSelection({ notify: false });
+    canvas.invalidateStatic();
+    syncUiFromDoc();
+    syncMgr.markChanged(canvas.doc, canvas.getViewState());
+  }
+
+  function addNewPage() {
+    if (canvas.doc.pages.length >= MAX_PAGES) {
+      showToast(`Tối đa ${MAX_PAGES} trang mỗi câu.`, 'warn');
+      return;
+    }
+    history.push(canvas.doc);
+    const curBg = canvas.getPage().bg;
+    canvas.doc.pages.splice(canvas.doc.current + 1, 0, createEmptyPage(curBg));
+    canvas.doc.current += 1;
+    canvas.clearSelection({ notify: false });
     canvas.invalidateStatic();
     syncUiFromDoc();
     syncMgr.markChanged(canvas.doc, canvas.getViewState());
@@ -508,6 +525,11 @@ export async function openBoard(ctx) {
       canvas.restyleSelected({ b });
       syncUiFromDoc();
     },
+    onDeleteSelected() {
+      if (canvas.deleteSelected()) {
+        syncUiFromDoc();
+      }
+    },
     onUndo() {
       const prev = history.undo(canvas.doc);
       if (!prev) return;
@@ -523,20 +545,7 @@ export async function openBoard(ctx) {
       syncMgr.markChanged(canvas.doc, canvas.getViewState());
     },
     onGoPage: goToPage,
-    onAddPage() {
-      if (canvas.doc.pages.length >= MAX_PAGES) {
-        showToast(`Tối đa ${MAX_PAGES} trang mỗi câu.`, 'warn');
-        return;
-      }
-      history.push(canvas.doc);
-      const curBg = canvas.getPage().bg;
-      canvas.doc.pages.splice(canvas.doc.current + 1, 0, createEmptyPage(curBg));
-      canvas.doc.current += 1;
-      canvas.selectedIdx = -1;
-      canvas.invalidateStatic();
-      syncUiFromDoc();
-      syncMgr.markChanged(canvas.doc, canvas.getViewState());
-    },
+    onAddPage: addNewPage,
     onDuplicatePage() {
       if (canvas.doc.pages.length >= MAX_PAGES) {
         showToast(`Tối đa ${MAX_PAGES} trang mỗi câu.`, 'warn');
@@ -546,7 +555,7 @@ export async function openBoard(ctx) {
       const copy = cloneJson(canvas.getPage());
       canvas.doc.pages.splice(canvas.doc.current + 1, 0, copy);
       canvas.doc.current += 1;
-      canvas.selectedIdx = -1;
+      canvas.clearSelection({ notify: false });
       canvas.invalidateStatic();
       syncUiFromDoc();
       syncMgr.markChanged(canvas.doc, canvas.getViewState());
@@ -557,7 +566,7 @@ export async function openBoard(ctx) {
       history.push(canvas.doc);
       canvas.doc.pages.splice(canvas.doc.current, 1);
       canvas.doc.current = Math.max(0, Math.min(canvas.doc.current, canvas.doc.pages.length - 1));
-      canvas.selectedIdx = -1;
+      canvas.clearSelection({ notify: false });
       canvas.invalidateStatic();
       syncUiFromDoc();
       syncMgr.markChanged(canvas.doc, canvas.getViewState());
@@ -606,25 +615,21 @@ export async function openBoard(ctx) {
     },
   });
 
-  toolbarHostEl.insertAdjacentHTML('afterbegin', `
-    <button class="wb-dock-grip" type="button" aria-label="Kéo để đổi cạnh hộp công cụ; nhấp đúp để thu gọn" title="Kéo để đổi cạnh · Nhấp đúp để thu gọn">${icon('grip')}</button>
-    <button class="wb-dock-current" data-role="dock-current" type="button" aria-label="Mở hộp công cụ">${icon('pen')}</button>
-  `);
-  const dockGripEl = toolbarHostEl.querySelector('.wb-dock-grip');
-  const dockCurrentBtn = toolbarHostEl.querySelector('[data-role="dock-current"]');
-  dockController = createDockController({ mainPane: mainPaneEl, dock: toolbarHostEl, grip: dockGripEl, canvas, toolbar });
-  dockCurrentBtn.addEventListener('click', () => dockController.setCollapsed(false));
+  dockController = createDockController({
+    overlay,
+    mainPane: mainPaneEl,
+    dock: toolbarHostEl,
+    modeButtons: dockModeButtons,
+    canvas,
+    toolbar,
+  });
 
   headerPrevPageBtn.addEventListener('click', () => goToPage(canvas.doc.current - 1));
   headerNextPageBtn.addEventListener('click', () => goToPage(canvas.doc.current + 1));
+  headerAddPageBtn?.addEventListener('click', addNewPage);
+  headerPageMenuBtn?.addEventListener('click', () => toolbar.togglePages());
   overlay.querySelector('[data-zoom-command="fit"]')?.addEventListener('click', () => canvas.fitPage());
   overlay.querySelector('[data-zoom-command="100"]')?.addEventListener('click', () => canvas.zoom100());
-
-  const onStagePointerDown = () => toolbarHostEl.classList.add('is-pen-down');
-  const onStagePointerUp = () => toolbarHostEl.classList.remove('is-pen-down');
-  stageHostEl.addEventListener('pointerdown', onStagePointerDown, { passive: true });
-  stageHostEl.addEventListener('pointerup', onStagePointerUp, { passive: true });
-  stageHostEl.addEventListener('pointercancel', onStagePointerUp, { passive: true });
 
   syncUiFromDoc();
 
@@ -744,6 +749,10 @@ export async function openBoard(ctx) {
       } else if (k === '9') {
         e.preventDefault();
         canvas.zoom100();
+      } else if (k === 'a') {
+        e.preventDefault();
+        canvas.selectAll();
+        syncUiFromDoc();
       }
       return;
     }
@@ -751,9 +760,8 @@ export async function openBoard(ctx) {
     if (e.key === 'Escape') {
       if (toolbar.isPopoverOpen()) {
         toolbar.closePopover();
-      } else if (canvas.selectedIdx >= 0) {
-        canvas.selectedIdx = -1;
-        canvas.renderLive();
+      } else if (canvas.hasSelection()) {
+        canvas.clearSelection();
         syncUiFromDoc();
       }
       return;
@@ -836,9 +844,6 @@ export async function openBoard(ctx) {
     }
     dockController.destroy();
     toolbar.destroy();
-    stageHostEl.removeEventListener('pointerdown', onStagePointerDown);
-    stageHostEl.removeEventListener('pointerup', onStagePointerUp);
-    stageHostEl.removeEventListener('pointercancel', onStagePointerUp);
     canvas.destroy();
     refPane?.destroy();
     overlay.remove();
