@@ -1,4 +1,4 @@
-import { api } from '../api.js';
+import { api, resolveRelUrl } from '../api.js';
 import { icon } from '../icons.js';
 import { escapeHtml } from '../md.js';
 import { navigate } from '../router.js';
@@ -181,9 +181,31 @@ export async function renderReview(container, { attemptId }) {
 
           ${
             attachments.length > 0
-              ? `<div class="alert alert-warn small">
-                  <strong>Có ${attachments.length} ảnh viết tay đính kèm (${attachments.map((f) => escapeHtml(f.filename)).join(', ')}):</strong>
-                  Hãy đính kèm trực tiếp các ảnh này vào cuộc trò chuyện Gemini cùng tệp gói chấm (theo phương án TC-17).
+              ? `<div class="alert alert-warn small stack-sm">
+                  <div>
+                    <strong>Có ${attachments.length} ảnh bài làm đính kèm (${attachments.map((f) => escapeHtml(f.filename)).join(', ')}):</strong>
+                    Hãy đính kèm trực tiếp các ảnh này vào cuộc trò chuyện Gemini cùng tệp gói chấm (theo phương án TC-17).
+                  </div>
+                  <div class="att-grid">
+                    ${attachments
+                      .map((f) => {
+                        const isBoard = f.source === 'board';
+                        const badge = isBoard
+                          ? `Bảng viết${f.page_no ? ` · Trang ${f.page_no}` : ''}`
+                          : 'Ảnh chụp';
+                        const imgUrl = f.url ? resolveRelUrl(f.url) : '';
+                        return imgUrl
+                          ? `<a class="att-thumb" href="${escapeHtml(imgUrl)}" target="_blank" rel="noopener">
+                              <img src="${escapeHtml(imgUrl)}" alt="${escapeHtml(f.filename)}" />
+                              <div class="att-thumb-foot">
+                                <span class="chip ${isBoard ? 'chip-accent' : ''}">${escapeHtml(badge)}</span>
+                                <span class="mono" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(f.filename)}</span>
+                              </div>
+                            </a>`
+                          : '';
+                      })
+                      .join('')}
+                  </div>
                 </div>`
               : ''
           }

@@ -149,14 +149,21 @@ export async function renderResult(container, { attemptId }) {
                           a.attachments && a.attachments.length
                             ? `<div class="att-grid">
                                 ${a.attachments
-                                  .map(
-                                    (f) => `
+                                  .map((f) => {
+                                    const isBoard = f.source === 'board';
+                                    const badge = isBoard
+                                      ? `<span class="chip chip-accent">Bảng viết${f.page_no ? ` · Trang ${f.page_no}` : ''}</span>`
+                                      : '';
+                                    return `
                                     <a class="att-thumb" href="${escapeHtml(resolveRelUrl(f.url))}" target="_blank" rel="noopener">
                                       <img src="${escapeHtml(resolveRelUrl(f.url))}" alt="${escapeHtml(f.filename)}" />
-                                      <div class="att-thumb-foot"><span class="mono">${escapeHtml(f.filename)}</span></div>
+                                      <div class="att-thumb-foot">
+                                        ${badge}
+                                        <span class="mono" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(f.filename)}</span>
+                                      </div>
                                     </a>
-                                  `
-                                  )
+                                  `;
+                                  })
                                   .join('')}
                               </div>`
                             : ''

@@ -214,3 +214,17 @@ Nhánh phát triển: `feat/lms-v2` (tách từ commit gốc `854b9a4` trên `ma
 - **Kiểm chứng**:
   - Kiểm tra vệ sinh (0 emoji, 0 CDN), `node --check` toàn bộ JS mới/sửa, import chạy trực tiếp helper thuần của `carousel.js` & `refpane.js` bằng Node v22.
   - `.venv/bin/pytest -q`: `50 passed, 1 warning in 6.82s`.
+
+### Phase 3: Bảng viết (Writeboard) A5 khóa trang, tự lưu & đồng bộ nháp, xuất PNG 2x
+- **Đã tạo/cập nhật**:
+  - `frontend/js/wb/model.js` (module thuần, 0 DOM): giữ đủ chuẩn `.pnote` v2 (9 loại `k` kể cả `image` và bút dạ quang `h:true`, v1->v2, bảo toàn khóa `meta` lạ), các hằng số `HOLD_MS=550`, `GRID=32`, `MAX_UNDO=200`, `PX_PER_CM=96/2.54`, `PAGE_FORMATS` A5 (`559x794`, `794x559`, `free`), kiểm tra/kẹp biên trang A5, `HistoryStack` 200 bước (gom sửa thuộc tính 0.8s), `resolveDraftConflict` cho đồng bộ chéo thiết bị.
+  - `frontend/js/wb/canvas.js`: động cơ vẽ 2 lớp `<canvas>` HiDPI (`devicePixelRatio`), `PointerEvent` + `getCoalescedEvents()` + `pressure`, làm mượt 0.35, giữ 550ms nắn thẳng, `Shift` ép góc 15°/vuông, tẩy theo nét (1 bước Undo), chọn/di chuyển/đổi cỡ/kéo tay cầm thước & thước đo góc, ô nhập chữ nổi không dùng `innerHTML`, khóa trang A5 (cắt theo mép, kẹp cuộn/di chuyển, zoom 50%–400%, chụm 2 ngón, `Ctrl+wheel`, `Chỉ bút`), `exportPagePng` (A5 2x = `1118x1588` / `1588x1118`, tự do <= 1600px) và `renderPageThumb`.
+  - `frontend/js/wb/store.js`: IndexedDB `lms_wb` (`drafts` + `backups` tối đa 3 bản, dự phòng RAM nếu bị chặn), lưu cục bộ chống dồn ~600ms, đồng bộ server `PUT .../board` với `base_rev` (rảnh ~2.5s / tối đa 15s / đóng / `visibilitychange` / `pagehide` keepalive <= 58 KB), lùi dần khi mất mạng & tự đồng bộ khi `online`, khôi phục bản dự phòng khi có xung đột `409`.
+  - `frontend/js/wb/toolbar.js`: thanh công cụ đúng MỘT tầng trượt ngang đáy màn hình (~54px, `overflow-x: auto; scroll-snap-type: x proximity`, gradient mờ 2 mép), nhóm theo thứ tự đặc tả, chỉnh nét ngữ cảnh ngay trong hàng, 1 popover `Thêm` gọn và đầy đủ phím tắt (`V P H E L A R O T U I G`, `Space`, `[ ]`, `Ctrl+Z/Y`, `Ctrl+9`, `Del`, `Esc`, `?`).
+  - `frontend/js/wb/ui.js`, `frontend/css/board.css`, `frontend/index.html`, `frontend/js/views/review.js`, `frontend/js/views/result.js`: lớp phủ toàn màn hình tích hợp `RefPane` (tab `Đề bài` mặc định, thu gọn trên điện thoại đứng), thanh trạng thái đồng bộ & thanh xung đột 1 dòng, xuất ảnh nguyên tử (`POST .../board/images` qua `rev`/`page_count`/`page_i`), hiển thị ảnh bảng viết kèm nhãn `Bảng viết · Trang n` ở màn Chờ chấm và Kết quả.
+  - `tests/js/pnote_model.test.mjs`, `tests/js/draft_sync.test.mjs`, `tests/js/layout_helpers.test.mjs`.
+- **Kiểm chứng**:
+  - `node --check` toàn bộ JS mới/sửa: đạt.
+  - `node --test tests/js/*.test.mjs`: `17 passed, 0 failed` (366ms).
+  - Kiểm tra vệ sinh (0 emoji, 0 CDN): `HYGIENE_OK`.
+  - `.venv/bin/pytest -q`: `50 passed, 1 warning in 6.47s`.
