@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#202126" />
+  <title>LMS Hub — Học tập và bài tập đa môn</title>
+  <script>
+    (function () {
+      var p = window.location.pathname.replace(/\/index\.html$/, '');
+      if (!p.endsWith('/')) p += '/';
+      var base = document.createElement('base');
+      base.href = p;
+      document.head.appendChild(base);
+    })();
+  </script>
+  <link rel="stylesheet" href="vendor/katex/katex.min.css" />
+  <link rel="stylesheet" href="css/tokens.css" />
+  <link rel="stylesheet" href="css/base.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <div class="loading-screen">Đang khởi động LMS Hub...</div>
+  </div>
+  <div id="toast-root" class="toast-root" aria-live="polite"></div>
+
+  <script src="vendor/marked.min.js"></script>
+  <script src="vendor/purify.min.js"></script>
+  <script src="vendor/katex/katex.min.js"></script>
+  <script src="vendor/katex/auto-render.min.js"></script>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

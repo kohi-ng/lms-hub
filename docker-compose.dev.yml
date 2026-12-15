@@ -1,0 +1,10 @@
+services:
+  lms-hub:
+    container_name: lms-hub-dev
+    image: lms-hub:dev
+    build:
+      context: .
+      dockerfile: Dockerfile
+    volumes: !override
+      - ./data-dev:/app/data
+      - ./drive_data_dev:/app/drive_data

@@ -1,0 +1,38 @@
+services:
+  lms-hub:
+    container_name: lms-hub
+    image: ghcr.io/${GITHUB_USER:-local}/lms-hub:latest
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        APP_VERSION: ${APP_VERSION:-2.0.0}
+        IMAGE_TAG: ${IMAGE_TAG:-local-dev}
+        GIT_SHA: ${GIT_SHA:-dev}
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8201:8000"
+    volumes:
+      - ./data:/app/data
+      - type: bind
+        source: ${LMS_HOST_DRIVE_DIR:-/home/charliekhoinguyen/drive-vegas/lms-data}
+        target: /app/drive_data
+        bind:
+          propagation: rslave
+    environment:
+      TZ: ${TZ:-Asia/Ho_Chi_Minh}
+      LMS_DB_PATH: /app/data/lms.db
+      LMS_UPLOADS_DIR: /app/data/uploads
+      LMS_DRIVE_DIR: /app/drive_data
+      LMS_EXPORT_EXT: ${LMS_EXPORT_EXT:-md}
+      LMS_EXPORT_MCQ_ONLY: ${LMS_EXPORT_MCQ_ONLY:-false}
+      LMS_TZ_OFFSET_HOURS: ${LMS_TZ_OFFSET_HOURS:-7}
+    mem_limit: 768m
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s

@@ -1,0 +1,93 @@
+/* LMS Hub v2 Color & Spacing Tokens (Dark & Light, calm high-readability palette) */
+
+:root {
+  color-scheme: light dark;
+
+  --bg: #f4f6fa;
+  --surface: #ffffff;
+  --surface-2: #eef2f7;
+  --surface-hover: #e5ebf3;
+  --text: #182030;
+  --text-muted: #5a667a;
+  --border: #d9e1ec;
+  --border-strong: #bcc7d8;
+
+  --accent: #3668cf;
+  --accent-soft: rgba(54, 104, 207, 0.12);
+  --accent-text: #ffffff;
+
+  --success: #258d5f;
+  --success-soft: rgba(37, 141, 95, 0.14);
+  --warning: #b77916;
+  --warning-soft: rgba(183, 121, 22, 0.15);
+  --danger: #c93d36;
+  --danger-soft: rgba(201, 61, 54, 0.14);
+
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06);
+  --shadow-md: 0 4px 16px rgba(15, 23, 42, 0.08);
+
+  --header-h: 56px;
+  --bottom-bar-h: 64px;
+  --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #202126;
+    --surface: #25262c;
+    --surface-2: #2e3038;
+    --surface-hover: #363944;
+    --text: #eceff4;
+    --text-muted: #a0a7b8;
+    --border: #353844;
+    --border-strong: #494e5f;
+
+    --accent: #477de8;
+    --accent-soft: rgba(71, 125, 232, 0.18);
+    --accent-text: #ffffff;
+
+    --success: #3fb27f;
+    --success-soft: rgba(63, 178, 127, 0.18);
+    --warning: #e0a43a;
+    --warning-soft: rgba(224, 164, 58, 0.18);
+    --danger: #e5534b;
+    --danger-soft: rgba(229, 83, 75, 0.18);
+
+    --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.28);
+    --shadow-md: 0 6px 20px rgba(0, 0, 0, 0.36);
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #202126;
+  --surface: #25262c;
+  --surface-2: #2e3038;
+  --surface-hover: #363944;
+  --text: #eceff4;
+  --text-muted: #a0a7b8;
+  --border: #353844;
+  --border-strong: #494e5f;
+
+  --accent: #477de8;
+  --accent-soft: rgba(71, 125, 232, 0.18);
+  --accent-text: #ffffff;
+
+  --success: #3fb27f;
+  --success-soft: rgba(63, 178, 127, 0.18);
+  --warning: #e0a43a;
+  --warning-soft: rgba(224, 164, 58, 0.18);
+  --danger: #e5534b;
+  --danger-soft: rgba(229, 83, 75, 0.18);
+
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.28);
+  --shadow-md: 0 6px 20px rgba(0, 0, 0, 0.36);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}

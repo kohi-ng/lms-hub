@@ -1,0 +1,58 @@
+{
+  "schema_version": "1.1",
+  "subject_id": "CHEM201",
+  "lesson_id": "L01",
+  "order": 1,
+  "title": "Cân bằng axit - bazơ và tính pH dung dịch",
+  "summary": "Định luật tác dụng khối lượng, phương trình điều kiện proton, pH hệ đệm.",
+  "resources": [
+    {
+      "type": "markdown",
+      "title": "Bài giảng chi tiết L01",
+      "name": "lecture.md",
+      "is_default": true
+    },
+    {
+      "type": "markdown",
+      "title": "Bảng hằng số axit - bazơ",
+      "name": "bang_hang_so.md"
+    }
+  ],
+  "questions": [
+    {
+      "id": "Q01",
+      "type": "mcq",
+      "points": 2,
+      "prompt_md": "Dung dịch $CH_3COOH$ $0.1M$ ($K_a = 1.8 \\times 10^{-5}$) có pH xấp xỉ:",
+      "options": [
+        { "key": "A", "text": "1.00" },
+        { "key": "B", "text": "2.87" },
+        { "key": "C", "text": "4.74" },
+        { "key": "D", "text": "5.12" }
+      ],
+      "answer_modes": ["choice"],
+      "background_asset": null,
+      "grading": {
+        "correct_key": "B",
+        "explanation": "$[H^+]=\\sqrt{C\\,K_a}\\approx 1.34\\times 10^{-3}\\Rightarrow pH\\approx 2.87$."
+      }
+    },
+    {
+      "id": "Q02",
+      "type": "constructed",
+      "points": 8,
+      "prompt_md": "Thiết lập phương trình điều kiện proton (ĐKP) và tính pH dung dịch $NaH_2PO_4$ $0.05M$ (cho $pK_{a1}=2.15$, $pK_{a2}=7.21$, $pK_{a3}=12.32$).",
+      "options": [],
+      "answer_modes": ["text", "whiteboard"],
+      "background_asset": null,
+      "grading": {
+        "reference_solution": "Mức không: $H_2PO_4^-$, $H_2O$. ĐKP: $[H^+] + [H_3PO_4] = [OH^-] + [HPO_4^{2-}] + 2[PO_4^{3-}]$. Vì $K_{a3} \\ll K_{a2}$ và dung dịch có tính axit nhẹ, bỏ qua $[OH^-]$ và $2[PO_4^{3-}]$, thu được $[H^+] \\approx \\sqrt{\\frac{K_{a1}(K_{a2}C + K_w)}{K_{a1} + C}} \\approx 2.18 \\times 10^{-5}M \\Rightarrow pH \\approx 4.66$.",
+        "rubric": [
+          { "criterion": "Chọn đúng mức không và viết đúng ĐKP", "points": 3 },
+          { "criterion": "Biện luận gần đúng hợp lý", "points": 2 },
+          { "criterion": "Kết quả cuối đúng (sai số ±0.05)", "points": 3 }
+        ]
+      }
+    }
+  ]
+}

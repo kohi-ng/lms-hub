@@ -1,0 +1,165 @@
+# WORKLOG — Nâng cấp `lms-hub` (v2)
+
+Nhánh phát triển: `feat/lms-v2` (tách từ commit gốc `854b9a4` trên `main`).
+
+---
+
+## Phase 0: Khảo sát hệ thống và lưu hồ sơ (2026-12-15)
+
+### 1. Hiện trạng mã nguồn, endpoint, DB và container
+- **Tệp khung gốc (17 tệp tracked)**: `.dockerignore`, `.env.example`, `.github/workflows/build-ghcr.yml`, `.gitignore`, `Dockerfile`, `README.md`, `backend/__init__.py`, `backend/config.py`, `backend/db.py`, `backend/main.py`, `backend/requirements.txt`, `data/.gitkeep`, `data/uploads/.gitkeep`, `docker-compose.yml`, `frontend/index.html`, `scripts/backup-data.sh`, `scripts/deploy.sh`.
+- **Endpoint hiện có (cần giữ tương thích)**:
+  - `GET /api/health` -> `{status, service, timestamp_utc, app_version, image_version, git_sha, database, disk}`
+  - `GET /api/subjects` -> `{count, subjects: [...]}`
+  - `GET /api/subjects/{code}` -> chi tiết môn
+  - `GET /`, `GET /index.html` -> `frontend/index.html`
+- **SQLite hiện có (`data/lms.db`, WAL mode, 32 KB)**:
+  - `schema_meta`: 2 dòng (`schema_version=1`, `seeded_sample_data=1`)
+  - `subjects`: 4 dòng (`KTCT`, `CSDL`, `TAHT`, `PLDC`), `id INTEGER PRIMARY KEY AUTOINCREMENT`, `code TEXT NOT NULL UNIQUE` -> **xung đột tên bảng & kiểu khóa chính với bảng `subjects` mới (`id TEXT PRIMARY KEY`)**, cần đổi tên thành `legacy_subjects` và di cư sang `subjects` mới trong migration Phase 1.
+  - `assignments`: 8 dòng (tham chiếu `subjects(id)`) -> đổi tên thành `legacy_assignments` để bảo toàn dữ liệu cũ.
+- **Bản sao lưu DB trước thử nghiệm**: `/tmp/lms-backup-20261215_090522.db` (tạo bằng `sqlite3 .backup` qua container `lms-hub`, 32 KB).
+- **Container đang chạy**: `lms-hub` (`ghcr.io/local/lms-hub:latest`, `127.0.0.1:8201->8000/tcp`, healthy).
+- **UID/GID**:
+  - Host `charliekhoinguyen`: `uid=1001, gid=1002`
+  - Container `appuser`: `uid=1001(appuser), gid=1002(appgroup)` (khớp sẵn trong `Dockerfile`).
+- **Công cụ**: Docker Server `29.10.2`, Docker Compose `v5.8.1` (hỗ trợ `!override`), Python `3.12.3` + `python3-venv`, `gh` CLI đã đăng nhập (`kohi-ng`).
+
+### 2. Kiểm chứng giả định hạ tầng (chỉ đọc)
+1. **rclone mount (`~/drive-vegas`)**:
+   - `mount`: `gdrive-vegas: on /home/charliekhoinguyen/drive-vegas type fuse.rclone (rw,nosuid,nodev,relatime,user_id=1001,group_id=1002)`, propagation `shared`.
+   - Unit `~/.config/systemd/user/rclone-drive-vegas.service`: đang chạy `--vfs-cache-mode writes`, `--umask 022`, **chưa có `--allow-other`**.
+   - `/etc/fuse.conf`: dòng `#user_allow_other` đang bị comment.
+   - `~/.config/rclone/rclone.conf`: `type = drive`, `scope = drive.file`, `root_folder_id = 173Q4CCzxkHE5qCWnutOxBEkuFZmunFpM`.
+   - `~/drive-vegas/lms-data` đã tồn tại và có sẵn `courses/`, `reviews/`, `submissions/` (`drwxr-xr-x`, sở hữu `1001:1002`).
+2. **Thử quyền ghi từ container vào `~/drive-vegas/lms-data`**:
+   - Lệnh thử: `docker run --rm --mount type=bind,source=/home/charliekhoinguyen/drive-vegas/lms-data,target=/app/drive_data,bind-propagation=rslave ghcr.io/local/lms-hub:latest ...`
+   - Kết quả: **THẤT BẠI** — `docker: Error response from daemon: invalid mount config for type "bind": stat /home/charliekhoinguyen/drive-vegas/lms-data: permission denied`.
+   - Nguyên nhân: `dockerd` chạy bằng `root` (UID 0), Linux FUSE chặn mọi UID khác chủ mount (kể cả `root`) khi thiếu `--allow-other` (và `user_allow_other` trong `/etc/fuse.conf`).
+3. **Tailscale Serve subpath `/lms`**:
+   - `tailscale serve status`: `https://vps-las-vegas.tailb2e7d8.ts.net (tailnet only)` -> `/lms proxy http://127.0.0.1:8201`.
+   - `GET http://127.0.0.1:8201/api/health`: `200 OK`
+   - `GET https://vps-las-vegas.tailb2e7d8.ts.net/lms/api/health`: `200 OK` -> Tailscale Serve **cắt tiền tố `/lms`** trước khi chuyển tiếp.
+   - `GET http://127.0.0.1:8201/lms/api/health`: `404 Not Found` (trước khi có middleware cắt `/lms`).
+   - `GET https://vps-las-vegas.tailb2e7d8.ts.net/lms`: `200 OK` trả thẳng HTML (**không redirect** sang `/lms/`).
+   - `GET https://vps-las-vegas.tailb2e7d8.ts.net/lms/`: `200 OK`.
+   - **Quyết định đường dẫn Phase 5**: Chèn `<script>` đồng bộ đầu `<head>` của `frontend/index.html` tạo `<base href>` kết thúc bằng `/`, dùng toàn bộ đường dẫn tương đối (`css/...`, `js/...`, `vendor/...`, `api/...`), kết hợp ASGI middleware `StripPrefixMiddleware("/lms")` ở backend.
+
+### 3. Vướng mắc & Lệnh đề xuất (cần người dùng chạy tay, không tự sửa)
+1. **Bật `user_allow_other` và `--allow-other` cho rclone** (để `dockerd` mount được `~/drive-vegas/lms-data` vào container production):
+   ```bash
+   sudo sed -i 's/^#user_allow_other/user_allow_other/' /etc/fuse.conf
+   grep '^user_allow_other' /etc/fuse.conf
+   ```
+   Sau đó thêm `--allow-other --uid 1001 --gid 1002` vào `ExecStart=` trong `~/.config/systemd/user/rclone-drive-vegas.service`, rồi chạy:
+   ```bash
+   systemctl --user daemon-reload
+   systemctl --user restart rclone-drive-vegas.service
+   mount | grep drive-vegas
+   ```
+2. **`scope = drive.file` của rclone**: rclone chỉ thấy tệp do chính nó tạo. Tệp tạo trực tiếp trên Google Drive web hoặc do Gemini ghi ra Drive sẽ không xuất hiện trong `~/drive-vegas/lms-data/reviews/`. Luồng dán kết quả chấm trên web là luồng chính. Nếu cần tự thả học liệu/review trực tiếp trên Drive web, người dùng cần tự cấu hình lại `rclone` sang `scope = drive`.
+
+### 4. Hồ sơ đã lưu
+- `docs/01-phan-tich-anh-xa.md` (bản sao tài liệu ánh xạ GAS -> SQLite)
+- `docs/02-prompt-agy.md` (bản sao đặc tả triển khai)
+- `docs/ARCHITECTURE.md` (kiến trúc hệ thống v2)
+
+---
+
+## Phase 1: Hạ tầng, cấu hình, lược đồ SQLite và migration (2026-12-15)
+
+- **Compose & Docker**:
+  - `docker-compose.yml`: bổ sung bind mount `/home/charliekhoinguyen/drive-vegas/lms-data` -> `/app/drive_data` (`propagation: rslave`, ghi đè qua `LMS_HOST_DRIVE_DIR`) và các biến `LMS_DB_PATH`, `LMS_DRIVE_DIR`, `LMS_EXPORT_EXT`, `LMS_EXPORT_MCQ_ONLY`, `LMS_TZ_OFFSET_HOURS`.
+  - `docker-compose.dev.yml`: override dùng `volumes: !override` với `./data-dev` và `./drive_data_dev`, `container_name: lms-hub-dev`, không bị `scripts/deploy.sh` sử dụng.
+  - `backend/requirements.txt`: bổ sung `python-multipart` cho FastAPI `UploadFile`. Tạo `requirements-dev.txt` (`pytest`, `httpx`) ngoài image.
+  - `.gitignore`, `.dockerignore`: bổ sung `data-dev/`, `drive_data_dev/`, `data/*.pre-migrate-*`, giữ ngoại lệ `!scripts/import_courses.py` trong `.dockerignore`.
+- **Cấu hình & DB**:
+  - `backend/config.py`: `get_settings()` đọc động từ biến môi trường (an toàn khi test đổi env), múi giờ mặc định UTC+7.
+  - `backend/migrations/001_init.sql`: đủ 14 bảng (13 bảng nghiệp vụ + `schema_migrations`), 8 index, 2 view `v_lesson_progress` và `v_subject_stats`. Tinh chỉnh nhỏ so với đặc tả: bổ sung cột `questions.content_hash TEXT` để phát hiện đề câu hỏi đổi sau khi có bài làm.
+  - `backend/db.py`: WAL, `foreign_keys=ON`, `busy_timeout=5000`, `synchronous=NORMAL`, `begin_immediate` có retry chống `SQLITE_BUSY`, tự sao lưu nóng `.pre-migrate-<ts>` trước khi migrate DB có sẵn dữ liệu.
+- **Xử lý bảng cũ xung đột (`data/lms.db`)**:
+  - Đổi tên `subjects` -> `legacy_subjects` và `assignments` -> `legacy_assignments`, tạo lược đồ v2 và di cư 4 môn (`KTCT`, `CSDL`, `TAHT`, `PLDC`) sang `subjects` mới (`id = code`), ghi log `migrate_v1_to_v2`.
+- **Kiểm chứng**:
+  - `docker compose config --quiet` -> OK; `docker compose -f docker-compose.yml -f docker-compose.dev.yml config` -> xác nhận `!override` hoạt động đúng.
+  - Thử `init_db()` trên DB trống (2 lần) -> tạo đủ 14 bảng + 2 view, lần 2 no-op.
+  - Thử `init_db()` trên bản sao `/tmp/lms-backup-20261215_090522.db` -> tạo `.pre-migrate-*`, di cư 4 môn, giữ nguyên 8 dòng `legacy_assignments`, `PRAGMA foreign_key_check` sạch.
+
+---
+
+## Phase 2: Importer học liệu, kiểm tra, CLI và dữ liệu mẫu (2026-12-15)
+
+- **Đã tạo/cập nhật**:
+  - `backend/importer.py`: port đầy đủ quy tắc kiểm tra `Validator.gs` (`schema_version` 1.0/1.1/1.2, tự nâng cấp v1.0, hỗ trợ `type: "lab"` + `template_md`, kiểm khớp tiền tố thư mục, rubric sum, `qid` trùng, phân mức `error`/`warning`), upsert bảo toàn tiến độ, `content_hash` bài và câu hỏi, quét thư viện 3 tầng (`global`/`subject`/`lesson`), `active=0` khi bài/môn/câu biến mất khỏi đĩa.
+  - `scripts/import_courses.py`: CLI gọi trực tiếp `backend.importer.import_courses` (`--drive-dir`, `--db-path`, `--dry-run`), đã bổ sung `COPY scripts/import_courses.py` vào `Dockerfile`.
+  - `docs/sample_courses/CHEM201_HoaPhanTich/`: `subject.json`, `L01_CanBangAxitBazo/lesson.json` (1 MCQ + 1 constructed theo `MASTER_SPEC.md` 5.2), `lecture.md` (KaTeX), `materials/bang_hang_so.md`.
+- **Kiểm chứng**:
+  - CLI `--dry-run` và áp dụng thật trên dữ liệu mẫu: `1 môn, 1 bài, 2 câu, 2 tài nguyên, 0 lỗi, 0 cảnh báo`.
+  - Thử 5 bài cố tình lỗi (rubric lệch, `qid` trùng, `correct_key` sai, sai tiền tố thư mục, JSON hỏng): chỉ bỏ riêng 5 bài lỗi, ghi 5 dòng `sync_logs`, bài `L01` và tiến độ `completed (best_score=8.5)` vẫn nguyên vẹn.
+
+---
+
+## Phase 3: API, chấm điểm, xuất Markdown, tệp đính kèm và `docs/API.md` (2026-12-15)
+
+- **Các module đã tạo/cập nhật**:
+  - `backend/errors.py`: chuẩn hóa phản hồi lỗi `{"error": {"code", "message"}}` (`NOT_FOUND`, `INVALID_INPUT`, `IMPORT_INVALID`, `CONFLICT`, `INTERNAL`).
+  - `backend/grading.py`: hàm thuần không đụng DB (`round_quarter` half-up khớp JS, `grade_mcq`, `compute_lesson_progress`, `compute_subject_stats`, `extract_json`, `validate_and_normalize_review`).
+  - `backend/export.py`: `sanitize_slug` bỏ dấu tiếng Việt, `make_safe_fence` chống prompt-injection vượt mọi dãy backtick, xuất gói Markdown tự chứa không MCQ/không emoji, ghi nguyên tử có fallback FUSE, ghi `reviews/<MaMon>/<stem>.review.json`.
+  - `backend/files.py`: kiểm tra magic bytes PNG/JPEG/WebP, giới hạn 8 MB và 6 ảnh/câu; `resolve_safe_file` chặn `..`, đường dẫn tuyệt đối, symlink ra ngoài gốc cho phép, danh sách trắng đuôi tệp, kèm `Content-Security-Policy: sandbox` cho SVG.
+  - `backend/schemas.py`: response model danh sách trắng tuyệt đối cho học sinh (`StudentLessonResponse`, `StudentQuestion`, `StudentOption`).
+  - `backend/service.py`: vòng đời lượt làm (`BEGIN IMMEDIATE`), tự lưu, `check` MCQ tức thì ở `practice`, đính kèm ảnh & di chuyển sang `*_attachments/` khi nộp, nộp bài chịu lỗi mount (`exports.failed` + `retry`), nhập chấm JSON/manual idempotent, quét `reviews/` đổi tên `.imported.json`.
+  - `backend/main.py`: ASGI `StripPrefixMiddleware("/lms")`, đủ 20 endpoint REST + `/api/docs` + phục vụ tĩnh `frontend/`.
+  - `docs/API.md`: đóng băng hợp đồng API cho toàn bộ 20 endpoint.
+- **Kiểm chứng**: smoke-test `.venv` xác nhận đủ 20 đường dẫn trong `/api/openapi.json`, `/api/health`, `/lms/api/health`, `/api/docs` đều trả `200 OK`.
+
+---
+
+## Phase 4: Bộ test `pytest` 10 nhóm (2026-12-15)
+
+- **Đã tạo**: `pytest.ini`, `tests/conftest.py`, `tests/test_migrations.py`, `tests/test_importer.py`, `tests/test_anti_leak.py`, `tests/test_attempts.py`, `tests/test_export.py`, `tests/test_review_and_scoring.py`, `tests/test_attachments_and_files.py`, `tests/test_prefix_and_health.py`.
+- **Môi trường**: `.venv` trên host (không nằm trong Docker image), dùng `tmp_path` độc lập cho từng test.
+- **Kết quả chạy thật (`.venv/bin/pytest -q`)**:
+  - `38 passed, 1 warning in 2.44s` (0 failed, 0 skipped).
+
+---
+
+## Phase 5: Giao diện mobile-first thuần HTML/CSS/JS (2026-12-15)
+
+- **Thư viện vendor cục bộ (`frontend/vendor/`, tổng 672 KB)**:
+  - `marked@15.0.6` (`marked.min.js`), `DOMPurify@3.2.4` (`purify.min.js`), `KaTeX@0.16.11` (`katex.min.js`, `katex.min.css` chỉ giữ 20 font `.woff2`, `auto-render.min.js`), ghi phiên bản/nguồn/SHA-256 trong `frontend/vendor/README.md`.
+- **Kiến trúc frontend**:
+  - `frontend/index.html`: chèn `<base href>` đồng bộ đầu `<head>` cho subpath `/lms` và `/lms/`, chỉ dùng đường dẫn tương đối, không CDN.
+  - `frontend/css/tokens.css`, `frontend/css/base.css`: Dark (`#202126`, `#25262c`, `#477de8`, `#3fb27f`, `#e0a43a`, `#e5534b`) và Light dịu mắt; mobile-first 1 cột, `100dvh`, vùng chạm >= 44px, input >= 16px, thanh hành động cố định đáy tôn trọng `safe-area-inset-bottom`, chế độ 2 cột kéo thả thanh chia ở `>= 1000px`.
+  - `frontend/js/{app,api,router,state,md,icons}.js`: hash router, pipeline Markdown -> DOMPurify -> khôi phục KaTeX có HTML-escape chống XSS, lưu nháp `localStorage` trong `try/catch` + `beforeunload`, icon SVG inline (0 emoji).
+  - Đủ 8 màn hình trong `frontend/js/views/`: `home.js`, `subject.js`, `lesson.js`, `attempt.js`, `review.js`, `result.js`, `sync.js`, `settings.js`.
+- **Kiểm chứng**:
+  - Kiểm tra tự động 18 tệp UI + `backend/export.py`: 0 emoji, 0 URL CDN, 0 đường dẫn tuyệt đối trong `index.html`, toàn bộ đồ thị ES module import hợp lệ.
+  - Thử phục vụ 28 đường dẫn tĩnh/vendor qua FastAPI với cả `/` và `/lms/`: tất cả `200 OK`.
+
+---
+
+## Phase 6: Kiểm chứng đầu-cuối (E2E), tài nguyên và khôi phục sạch (2026-12-15)
+
+1. **`pytest -q` lần cuối**:
+   - `38 passed, 1 warning in 2.51s` (0 failed, 0 skipped).
+2. **E2E trên container `lms-hub-dev` (`http://127.0.0.1:8201` + Tailscale `/lms`)**:
+   - `GET /api/health` & `GET /lms/api/health`: `200 OK`, `db_ok=true`, `drive_writable=true` — **PASS**.
+   - Tailscale Serve (`https://vps-las-vegas.tailb2e7d8.ts.net`): `/lms`, `/lms/`, `/lms/api/health`, `/lms/css/tokens.css`, `/lms/css/base.css`, `/lms/js/app.js`, `/lms/vendor/katex/katex.min.css` đều `200 OK` — **PASS**.
+   - `POST /api/sync/courses`: nạp `CHEM201_HoaPhanTich` (1 môn, 1 bài, 2 câu, 0 lỗi) — **PASS**.
+   - CLI trong container (`docker exec lms-hub-dev python scripts/import_courses.py --dry-run`): `1 môn, 1 bài, 2 câu, 2 tài nguyên, 0 lỗi, 0 cảnh báo, 2 ms` — **PASS**.
+   - `GET /api/subjects` & `GET /api/lessons/CHEM201/L01`: 0 khóa nhạy cảm bị rò rỉ — **PASS**.
+   - `POST /api/attempts` (`practice`) -> `POST .../answers/Q01/check` (`choice_key="B"`, `score=2.0`) — **PASS**.
+   - `PUT .../answers/Q02` + `POST .../answers/Q02/attachments` (`Q02_p1.png`) — **PASS**.
+   - `POST .../submit`: xuất đúng `submissions/CHEM201/L01_Can_bang_axit_-_bazo_va_tinh_pH_dung_dich_20261215_1622.md` (không chứa MCQ/`correct_key`) và di chuyển ảnh sang `*_attachments/Q02_p1.png` — **PASS**.
+   - `POST .../review` (JSON chấm cho Q02): chốt `graded` `9.5/10`, ghi `reviews/CHEM201/...review.json`, cập nhật `v_lesson_progress` (`completed`, `best_score=9.5`) và `v_subject_stats` (`completed_lessons=1`, `avg_score_pct=95.0`) — **PASS**.
+3. **Thử quyền ghi thật vào `~/drive-vegas/lms-data` trong container `lms-hub:dev`**:
+   - **LỖI (đúng dự đoán)**: `docker: Error response from daemon: invalid mount config for type "bind": stat /home/charliekhoinguyen/drive-vegas/lms-data: permission denied` (do `/etc/fuse.conf` chưa bỏ `#user_allow_other` và `rclone-drive-vegas.service` chưa có `--allow-other`). Không ghi gì vào Drive thật.
+4. **Thử migration trên bản sao `data/lms.db` thật trong container `lms-hub:dev`**:
+   - Trước: `subjects=4`, `assignments=8`, `schema_meta=2`.
+   - Sau: tạo backup `lms.db.pre-migrate-20261215_092309`, `subjects` v2 gồm `['KTCT', 'CSDL', 'TAHT', 'PLDC']`, giữ nguyên `legacy_subjects=4` và `legacy_assignments=8`, `PRAGMA foreign_key_check=[]` — **PASS**.
+5. **Tài nguyên đo thật**:
+   - `docker stats --no-stream lms-hub-dev`: CPU `0.17%`, RAM `39.14MiB / 768MiB (5.10%)`.
+   - Kích thước image `lms-hub:dev`: `277MB`.
+   - Kích thước `frontend/vendor/`: `676K`.
+6. **Khôi phục & dọn dẹp**:
+   - Đã dừng/xóa `lms-hub-dev`, xóa image `lms-hub:dev`, dọn sạch `data-dev/`, `drive_data_dev/`, `/tmp/lms-migrate-verify`, `/tmp/lms-backup-*.db`.
+   - Đã khởi động lại container production `lms-hub` (`ghcr.io/local/lms-hub:latest`), `GET http://127.0.0.1:8201/api/health` trả `200 OK` với dữ liệu gốc `subjects_count: 4, assignments_count: 8` nguyên vẹn.
+   - Đã xác nhận `.github/workflows/build-ghcr.yml`, `scripts/deploy.sh`, `scripts/backup-data.sh` không bị thay đổi.
