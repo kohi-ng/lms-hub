@@ -2,6 +2,7 @@ import { api, resolveRelUrl } from '../api.js';
 import { createQuestionCarousel } from '../components/carousel.js';
 import { createQuestionOverview } from '../components/qoverview.js';
 import { createRefPane } from '../components/refpane.js';
+import { mountStemEditor } from '../editor/stem-editor.js';
 import { icon } from '../icons.js';
 import { escapeHtml, renderSafeMarkdown } from '../md.js';
 import { navigate } from '../router.js';
@@ -84,9 +85,14 @@ export async function renderAttempt(container, { attemptId }) {
   // Per-question UI sub-tab memory ('text' | 'board' | 'attachments')
   const answerTabByQid = new Map();
   let currentIdx = 0; // 0..questions.length-1 = questions; questions.length = Submit summary tab
-  let editorMode = 'write'; // 'write' | 'preview'
+  let activeSubCleanup = null;
+  let activeStemEditor = null;
   let saveState = 'saved';
   let saveTimer = null;
+  let lastSavedAt = null;
+  let savingPromise = null;
+  const dirtyQids = new Set();
+  const answerRevision = new Map();
   let elapsedSec = Number(attempt.elapsed_sec || 0);
 
   // Build outer shell ONCE (no full-DOM rebuild on answer/question change!)
@@ -173,41 +179,57 @@ export async function renderAttempt(container, { attemptId }) {
       el.textContent = 'Chưa lưu';
     } else {
       el.className = 'chip chip-ok';
-      el.textContent = 'Đã lưu';
+      el.textContent = lastSavedAt
+        ? `Đã lưu ${lastSavedAt.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}`
+        : 'Đã lưu';
     }
     setUnsavedChanges(saveState !== 'saved');
   }
 
-  async function flushSave(qid) {
+  async function flushSave(qid, { keepalive = false } = {}) {
     if (saveTimer) {
       window.clearTimeout(saveTimer);
       saveTimer = null;
     }
     const ans = answerMap.get(qid);
     if (!ans) return;
+    if (savingPromise) {
+      await savingPromise;
+      if (saveState !== 'unsaved') return;
+    }
+    const revision = answerRevision.get(qid) || 0;
     saveState = 'saving';
     updateSaveBadge();
     try {
-      const res = await api.saveAnswer(attempt.id, qid, {
+      savingPromise = api.saveAnswer(attempt.id, qid, {
         choice_key: ans.choice_key,
         text_answer: ans.text_answer,
         elapsed_sec: elapsedSec,
-      });
+      }, { keepalive });
+      const res = await savingPromise;
       ans.grade_status = res.grade_status;
-      clearLocalDraft(attempt.id, qid);
-      saveState = 'saved';
+      if ((answerRevision.get(qid) || 0) === revision) {
+        dirtyQids.delete(qid);
+        clearLocalDraft(attempt.id, qid);
+        lastSavedAt = new Date();
+      }
+      saveState = dirtyQids.size ? 'unsaved' : 'saved';
       updateSaveBadge();
       refreshHeaderAndRail();
     } catch (err) {
       saveState = 'unsaved';
       updateSaveBadge();
       showToast(err.message, 'err');
+    } finally {
+      savingPromise = null;
     }
   }
 
   function scheduleAutosave(qid) {
     const ans = answerMap.get(qid);
     if (ans) saveLocalDraft(attempt.id, qid, { text_answer: ans.text_answer, choice_key: ans.choice_key });
+    dirtyQids.add(qid);
+    answerRevision.set(qid, (answerRevision.get(qid) || 0) + 1);
     saveState = 'unsaved';
     updateSaveBadge();
     refreshHeaderAndRail();
@@ -289,21 +311,33 @@ export async function renderAttempt(container, { attemptId }) {
     }
   }
 
-  function insertMarkdownSnippet(textarea, snippetType) {
-    const start = textarea.selectionStart ?? textarea.value.length;
-    const end = textarea.selectionEnd ?? textarea.value.length;
-    const selected = textarea.value.slice(start, end);
-    let insert = '';
-    if (snippetType === 'bold') insert = `**${selected || 'chữ đậm'}**`;
-    else if (snippetType === 'list') insert = `\n- ${selected || 'Ý chính'}`;
-    else if (snippetType === 'math') insert = `$${selected || 'H^+'}$`;
-    else if (snippetType === 'code') insert = `\n\`\`\`\n${selected || 'nội dung'}\n\`\`\`\n`;
-
-    textarea.value = textarea.value.slice(0, start) + insert + textarea.value.slice(end);
-    textarea.focus();
-    const cursor = start + insert.length;
-    textarea.setSelectionRange(cursor, cursor);
-    textarea.dispatchEvent(new Event('input'));
+  async function attachImageFile(file, q, ans) {
+    if (!file) return;
+    const existing = (ans.attachments || []).filter((item) => item.source !== 'board').length;
+    if (existing >= 6) {
+      showToast('Mỗi câu chỉ đính kèm tối đa 6 ảnh.', 'warn');
+      return;
+    }
+    if (file.size > 8 * 1024 * 1024) {
+      showToast('Ảnh đính kèm phải nhỏ hơn 8 MB.', 'warn');
+      return;
+    }
+    try {
+      showToast('Đang tải ảnh lên...', 'info', 2000);
+      const uploaded = await api.uploadAttachment(attempt.id, q.qid, file);
+      ans.attachments = [...(ans.attachments || []), { ...uploaded, source: 'upload' }];
+      ans.grade_status = 'answered';
+      showToast(`Đã đính kèm ${uploaded.filename}.`, 'ok');
+      refreshHeaderAndRail();
+      const attachmentsTab = panelEl.querySelector('.seg-tab-btn[data-sub="attachments"]');
+      if (attachmentsTab) attachmentsTab.innerHTML = `${icon('image')} Ảnh đính kèm (${ans.attachments.filter((item) => item.source !== 'board').length})`;
+      if (answerTabByQid.get(q.qid) === 'attachments') {
+        const slot = panelEl.querySelector('#constructed-sub-slot');
+        if (slot) renderConstructedSubTab(slot, q, ans);
+      }
+    } catch (err) {
+      showToast(err.message, 'err');
+    }
   }
 
   async function doSubmit(progressEl) {
@@ -427,66 +461,30 @@ export async function renderAttempt(container, { attemptId }) {
   }
 
   function renderConstructedSubTab(subSlot, q, ans) {
+    if (activeSubCleanup) {
+      activeSubCleanup();
+      activeSubCleanup = null;
+    }
     const activeSub = answerTabByQid.get(q.qid) || 'text';
     panelEl.querySelectorAll('.seg-tab-btn').forEach((b) => {
       b.classList.toggle('active', b.dataset.sub === activeSub);
     });
 
     if (activeSub === 'text') {
-      subSlot.innerHTML = `
-        <div>
-          <div class="md-editor-bar">
-            <div class="row">
-              <button class="btn btn-sm ${editorMode === 'write' ? 'btn-primary' : 'btn-ghost'}" id="ed-tab-write" type="button">Viết</button>
-              <button class="btn btn-sm ${editorMode === 'preview' ? 'btn-primary' : 'btn-ghost'}" id="ed-tab-preview" type="button">Xem trước</button>
-            </div>
-            ${
-              editorMode === 'write'
-                ? `<div class="row-wrap">
-                    <button class="btn btn-sm md-tool-btn" data-tool="bold" type="button">Đậm</button>
-                    <button class="btn btn-sm md-tool-btn" data-tool="list" type="button">Danh sách</button>
-                    <button class="btn btn-sm md-tool-btn" data-tool="math" type="button">Công thức $</button>
-                    <button class="btn btn-sm md-tool-btn" data-tool="code" type="button">Khối mã</button>
-                  </div>`
-                : ''
-            }
-          </div>
-          ${
-            editorMode === 'write'
-              ? `<textarea id="essay-textarea" class="textarea md-editor-area" placeholder="Nhập bài làm bằng Markdown và công thức LaTeX ($...$ hoặc $$...$$)...">${escapeHtml(ans.text_answer || '')}</textarea>`
-              : `<div id="essay-preview-box" class="md-preview-box md-body"></div>`
-          }
-        </div>
-      `;
-
-      if (editorMode === 'preview') {
-        renderSafeMarkdown(subSlot.querySelector('#essay-preview-box'), ans.text_answer || '_Chưa có nội dung bài làm._');
-      }
-
-      subSlot.querySelector('#ed-tab-write')?.addEventListener('click', () => {
-        editorMode = 'write';
-        renderConstructedSubTab(subSlot, q, ans);
+      subSlot.innerHTML = '<div class="stem-editor-mount"></div>';
+      activeStemEditor = mountStemEditor(subSlot.querySelector('.stem-editor-mount'), {
+        value: ans.text_answer || '',
+        onChange(text) { ans.text_answer = text; scheduleAutosave(q.qid); },
+        onSave() { void flushSave(q.qid); },
+        onAttachImage(file) { return attachImageFile(file, q, ans); },
+        onToast(message, level) { showToast(message, level); },
       });
-      subSlot.querySelector('#ed-tab-preview')?.addEventListener('click', () => {
-        editorMode = 'preview';
-        renderConstructedSubTab(subSlot, q, ans);
-      });
-
-      const ta = subSlot.querySelector('#essay-textarea');
-      if (ta) {
-        ta.addEventListener('input', () => {
-          ans.text_answer = ta.value;
-          scheduleAutosave(q.qid);
-        });
-        subSlot.querySelectorAll('.md-tool-btn').forEach((btn) => {
-          btn.addEventListener('click', () => insertMarkdownSnippet(ta, btn.dataset.tool));
-        });
-      }
+      activeSubCleanup = () => { activeStemEditor?.destroy(); activeStemEditor = null; };
       return;
     }
 
     if (activeSub === 'board') {
-      mountBoardTab(subSlot, {
+      const board = mountBoardTab(subSlot, {
         attemptId: attempt.id,
         qid: q.qid,
         question: q,
@@ -502,6 +500,7 @@ export async function renderAttempt(container, { attemptId }) {
           refreshHeaderAndRail();
         },
       });
+      activeSubCleanup = () => board?.destroy?.();
       return;
     }
 
@@ -547,20 +546,7 @@ export async function renderAttempt(container, { attemptId }) {
       </div>
     `;
 
-    const handleUpload = async (file) => {
-      if (!file) return;
-      try {
-        showToast('Đang tải ảnh lên...', 'info', 2000);
-        const uploaded = await api.uploadAttachment(attempt.id, q.qid, file);
-        ans.attachments = [...(ans.attachments || []), { ...uploaded, source: 'upload' }];
-        ans.grade_status = 'answered';
-        showToast(`Đã đính kèm ${uploaded.filename}.`, 'ok');
-        refreshHeaderAndRail();
-        renderConstructedSubTab(subSlot, q, ans);
-      } catch (err) {
-        showToast(err.message, 'err');
-      }
-    };
+    const handleUpload = (file) => attachImageFile(file, q, ans);
 
     subSlot.querySelector('#att-camera-input')?.addEventListener('change', (e) => {
       handleUpload(e.target.files?.[0]);
@@ -587,6 +573,10 @@ export async function renderAttempt(container, { attemptId }) {
   }
 
   function renderQuestionPanel(idx, direction = 0) {
+    if (activeSubCleanup) {
+      activeSubCleanup();
+      activeSubCleanup = null;
+    }
     if (idx >= questions.length) {
       renderSubmitSummaryPanel(direction);
       return;
@@ -702,7 +692,6 @@ export async function renderAttempt(container, { attemptId }) {
         await flushSave(questions[prevIdx].qid);
       }
       currentIdx = nextIdx;
-      editorMode = 'write';
       renderQuestionPanel(currentIdx, nextIdx - prevIdx);
       overview?.refresh();
     },
@@ -760,14 +749,38 @@ export async function renderAttempt(container, { attemptId }) {
 
   window.addEventListener('keydown', onMcqKeyDown);
 
+  async function flushDirtyAnswers(keepalive = false) {
+    for (const qid of [...dirtyQids]) await flushSave(qid, { keepalive });
+  }
+  function onVisibilityChange() {
+    if (document.visibilityState === 'hidden' && dirtyQids.size) void flushDirtyAnswers(true);
+  }
+  function onPageHide() {
+    if (dirtyQids.size) void flushDirtyAnswers(true);
+  }
+  function onOnline() {
+    if (dirtyQids.size) void flushDirtyAnswers();
+  }
+  document.addEventListener('visibilitychange', onVisibilityChange);
+  window.addEventListener('pagehide', onPageHide);
+  window.addEventListener('online', onOnline);
+  const saveRetryInterval = window.setInterval(() => {
+    if (saveState === 'unsaved' && dirtyQids.size) void flushDirtyAnswers();
+  }, 20000);
+
   refreshHeaderAndRail();
   updateSaveBadge();
   renderQuestionPanel(0, 0);
 
   return () => {
     window.clearInterval(timerInterval);
+    window.clearInterval(saveRetryInterval);
     if (saveTimer) window.clearTimeout(saveTimer);
     window.removeEventListener('keydown', onMcqKeyDown);
+    document.removeEventListener('visibilitychange', onVisibilityChange);
+    window.removeEventListener('pagehide', onPageHide);
+    window.removeEventListener('online', onOnline);
+    if (activeSubCleanup) activeSubCleanup();
     overview?.destroy();
     carousel.destroy();
     refPane.destroy();

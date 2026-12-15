@@ -70,8 +70,9 @@ export function sanitizeMarkdownToHtml(rawMarkdown) {
   return restoreMathTokens(cleanHtml, tokens);
 }
 
-export function renderSafeMarkdown(container, rawMarkdown) {
+export function renderSafeMarkdown(container, rawMarkdown, { errorColor = false } = {}) {
   if (!container) return;
+  container.classList?.toggle('has-katex-error-color', Boolean(errorColor));
   container.innerHTML = sanitizeMarkdownToHtml(rawMarkdown);
 
   if (typeof window.renderMathInElement === 'function') {
