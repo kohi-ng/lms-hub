@@ -1,4 +1,6 @@
 import { api, resolveRelUrl } from '../api.js';
+import { createQuestionCarousel } from '../components/carousel.js';
+import { createRefPane } from '../components/refpane.js';
 import { icon } from '../icons.js';
 import { escapeHtml, renderSafeMarkdown } from '../md.js';
 import { navigate } from '../router.js';
@@ -7,12 +9,27 @@ import {
   formatScore,
   formatTimer,
   loadLocalDraft,
-  prefs,
   saveLocalDraft,
   setUnsavedChanges,
   showToast,
 } from '../state.js';
-import { openResourcePreviewModal } from './subject.js';
+import { exportStaleBoards, mountBoardTab } from '../wb/ui.js';
+
+export function isAnswerDone(ans) {
+  if (!ans) return false;
+  const hasChoice = Boolean(ans.choice_key && String(ans.choice_key).trim());
+  const hasText = Boolean(ans.text_answer && String(ans.text_answer).trim());
+  const hasAtt = Array.isArray(ans.attachments) && ans.attachments.length > 0;
+  const hasBoard = Boolean(ans.board && Number(ans.board.items_count) > 0);
+  return hasChoice || hasText || hasAtt || hasBoard;
+}
+
+export function hasAnswerMedia(ans) {
+  if (!ans) return false;
+  const hasAtt = Array.isArray(ans.attachments) && ans.attachments.length > 0;
+  const hasBoard = Boolean(ans.board && Number(ans.board.items_count) > 0);
+  return hasAtt || hasBoard;
+}
 
 export async function renderAttempt(container, { attemptId }) {
   container.innerHTML = `<div class="loading-screen">Đang tải bài làm...</div>`;
@@ -55,7 +72,7 @@ export async function renderAttempt(container, { attemptId }) {
     answerMap.set(a.qid, merged);
   });
 
-  // Pre-fill template_md for lab questions if empty
+  // Pre-fill lab template_md if empty
   questions.forEach((q) => {
     const ans = answerMap.get(q.qid);
     if (q.type === 'lab' && q.template_md && ans && !ans.text_answer) {
@@ -63,25 +80,83 @@ export async function renderAttempt(container, { attemptId }) {
     }
   });
 
-  let currentIdx = 0;
-  let editorTab = 'write';
-  let saveState = 'saved'; // 'saved' | 'saving' | 'unsaved'
+  // Per-question UI sub-tab memory ('text' | 'board' | 'attachments')
+  const answerTabByQid = new Map();
+  let currentIdx = 0; // 0..questions.length-1 = questions; questions.length = Submit summary tab
+  let editorMode = 'write'; // 'write' | 'preview'
+  let saveState = 'saved';
   let saveTimer = null;
   let elapsedSec = Number(attempt.elapsed_sec || 0);
-  let leftTab = lesson.lecture_md ? 'lecture' : 'materials';
-  let splitPct = prefs.getSplitPct();
 
-  const timerInterval = window.setInterval(() => {
-    elapsedSec += 1;
-    const badge = container.querySelector('#attempt-timer-badge');
-    if (badge && attempt.time_limit_sec) {
-      const remaining = attempt.time_limit_sec - elapsedSec;
-      badge.classList.toggle('overtime', remaining < 0);
-      const label = remaining < 0 ? `Quá giờ ${formatTimer(-remaining)}` : formatTimer(remaining);
-      const span = badge.querySelector('.timer-text');
-      if (span) span.textContent = label;
-    }
-  }, 1000);
+  // Build outer shell ONCE (no full-DOM rebuild on answer/question change!)
+  const remaining0 = attempt.time_limit_sec ? attempt.time_limit_sec - elapsedSec : null;
+  const timerHtml =
+    remaining0 !== null
+      ? `<span id="attempt-timer-badge" class="timer-badge ${remaining0 < 0 ? 'overtime' : ''}">${icon('clock')} <span class="timer-text">${remaining0 < 0 ? `Quá giờ ${formatTimer(-remaining0)}` : formatTimer(remaining0)}</span></span>`
+      : '';
+
+  container.innerHTML = `
+    <div class="attempt-shell">
+      <div class="attempt-topbar">
+        <div class="row-wrap">
+          <a class="btn btn-sm btn-ghost" href="#/subjects/${encodeURIComponent(attempt.subject_id)}/${encodeURIComponent(attempt.lesson_code)}">${icon('arrowLeft')} Bài học</a>
+          <strong>${escapeHtml(attempt.lesson_key)} · Lượt ${attempt.attempt_no}</strong>
+          <span class="chip">${escapeHtml(attempt.mode)}</span>
+        </div>
+        <div class="row-wrap">
+          <span id="attempt-progress-text" class="chip chip-accent">0/${questions.length} câu</span>
+          ${timerHtml}
+          <span id="save-status-chip" class="chip chip-ok">Đã lưu</span>
+        </div>
+      </div>
+
+      <div id="attempt-ref-shell"></div>
+    </div>
+  `;
+
+  const refShell = container.querySelector('#attempt-ref-shell');
+  const refPane = createRefPane(refShell, {
+    lesson,
+    includePromptTab: false,
+    defaultCollapsedOnPortrait: true,
+    storageKey: 'lms_refpane_v2',
+  });
+
+  refPane.mainSlot.innerHTML = `
+    <div class="q-rail-mount" id="q-rail-mount"></div>
+    <div class="q-panel-wrap" id="q-panel-wrap" role="tabpanel"></div>
+  `;
+
+  const railMount = refPane.mainSlot.querySelector('#q-rail-mount');
+  const panelEl = refPane.mainSlot.querySelector('#q-panel-wrap');
+
+  function buildRailItems() {
+    const qItems = questions.map((q) => {
+      const a = answerMap.get(q.qid);
+      return {
+        id: q.qid,
+        label: q.qid,
+        answered: isAnswerDone(a),
+        hasMedia: q.type !== 'mcq' && hasAnswerMedia(a),
+      };
+    });
+    qItems.push({ id: '__submit__', label: 'Nộp bài', isSubmit: true });
+    return qItems;
+  }
+
+  function countAnswered() {
+    let cnt = 0;
+    questions.forEach((q) => {
+      if (isAnswerDone(answerMap.get(q.qid))) cnt += 1;
+    });
+    return cnt;
+  }
+
+  function refreshHeaderAndRail() {
+    const progEl = container.querySelector('#attempt-progress-text');
+    if (progEl) progEl.textContent = `${countAnswered()}/${questions.length} câu`;
+    carousel.syncStates(buildRailItems());
+  }
 
   function updateSaveBadge() {
     const el = container.querySelector('#save-status-chip');
@@ -118,7 +193,7 @@ export async function renderAttempt(container, { attemptId }) {
       clearLocalDraft(attempt.id, qid);
       saveState = 'saved';
       updateSaveBadge();
-      refreshChipsAndProgress();
+      refreshHeaderAndRail();
     } catch (err) {
       saveState = 'unsaved';
       updateSaveBadge();
@@ -131,37 +206,25 @@ export async function renderAttempt(container, { attemptId }) {
     if (ans) saveLocalDraft(attempt.id, qid, { text_answer: ans.text_answer, choice_key: ans.choice_key });
     saveState = 'unsaved';
     updateSaveBadge();
+    refreshHeaderAndRail();
     if (saveTimer) window.clearTimeout(saveTimer);
     saveTimer = window.setTimeout(() => {
       flushSave(qid);
     }, 1500);
   }
 
-  function countAnswered() {
-    let cnt = 0;
-    questions.forEach((q) => {
-      const a = answerMap.get(q.qid);
-      if (a && (a.choice_key || (a.text_answer && a.text_answer.trim()) || (a.attachments && a.attachments.length > 0))) {
-        cnt += 1;
+  const timerInterval = window.setInterval(() => {
+    elapsedSec += 1;
+    const badge = container.querySelector('#attempt-timer-badge');
+    if (badge && attempt.time_limit_sec) {
+      const remaining = attempt.time_limit_sec - elapsedSec;
+      badge.classList.toggle('overtime', remaining < 0);
+      const span = badge.querySelector('.timer-text');
+      if (span) {
+        span.textContent = remaining < 0 ? `Quá giờ ${formatTimer(-remaining)}` : formatTimer(remaining);
       }
-    });
-    return cnt;
-  }
-
-  function refreshChipsAndProgress() {
-    const progEl = container.querySelector('#attempt-progress-text');
-    if (progEl) progEl.textContent = `${countAnswered()}/${questions.length} câu`;
-    container.querySelectorAll('.q-chip').forEach((chip) => {
-      const idx = Number(chip.dataset.idx);
-      const q = questions[idx];
-      const a = q ? answerMap.get(q.qid) : null;
-      const isDone = Boolean(
-        a && (a.choice_key || (a.text_answer && a.text_answer.trim()) || (a.attachments && a.attachments.length > 0))
-      );
-      chip.classList.toggle('answered', isDone && idx !== currentIdx);
-      chip.classList.toggle('current', idx === currentIdx);
-    });
-  }
+    }
+  }, 1000);
 
   async function selectMcqOption(q, key) {
     const ans = answerMap.get(q.qid);
@@ -169,6 +232,7 @@ export async function renderAttempt(container, { attemptId }) {
     ans.choice_key = key;
     ans.grade_status = 'answered';
 
+    // Update MCQ option classes IN PLACE without rebuilding the rail!
     if (attempt.mode === 'practice') {
       saveState = 'saving';
       updateSaveBadge();
@@ -181,66 +245,82 @@ export async function renderAttempt(container, { attemptId }) {
         ans.score = res.score;
         saveState = 'saved';
         updateSaveBadge();
-        draw();
+        refreshHeaderAndRail();
+        updateMcqDomInPlace(q, ans);
       } catch (err) {
         saveState = 'unsaved';
         updateSaveBadge();
         showToast(err.message, 'err');
       }
     } else {
-      draw();
+      updateMcqDomInPlace(q, ans);
+      refreshHeaderAndRail();
       await flushSave(q.qid);
     }
   }
 
-  function openQuickJumpModal() {
-    const backdrop = document.createElement('div');
-    backdrop.className = 'modal-backdrop';
-    backdrop.innerHTML = `
-      <div class="modal-card stack" role="dialog" aria-modal="true">
-        <div class="row-between">
-          <strong>Chọn nhanh câu hỏi</strong>
-          <button class="btn btn-sm" id="close-jump-btn" type="button">${icon('x')}</button>
-        </div>
-        <div class="row-wrap">
-          ${questions
-            .map((q, idx) => {
-              const a = answerMap.get(q.qid);
-              const done = Boolean(
-                a && (a.choice_key || (a.text_answer && a.text_answer.trim()) || (a.attachments && a.attachments.length))
-              );
-              const cls = idx === currentIdx ? 'current' : done ? 'answered' : '';
-              return `<button class="q-chip ${cls} jump-item" data-idx="${idx}" type="button">${escapeHtml(q.qid)}</button>`;
-            })
-            .join('')}
-        </div>
-      </div>
-    `;
-    document.body.appendChild(backdrop);
-    const close = () => backdrop.remove();
-    backdrop.querySelector('#close-jump-btn')?.addEventListener('click', close);
-    backdrop.addEventListener('click', (e) => {
-      if (e.target === backdrop) close();
+  function updateMcqDomInPlace(q, ans) {
+    const showFeedback = attempt.mode === 'practice' && ans.grade_status === 'graded';
+    panelEl.querySelectorAll('.mcq-option').forEach((btn) => {
+      const optKey = btn.dataset.choice;
+      const isSel = ans.choice_key === optKey;
+      btn.classList.remove('selected', 'correct', 'wrong');
+      if (showFeedback) {
+        if (optKey === ans.correct_key) btn.classList.add('correct');
+        else if (isSel && optKey !== ans.correct_key) btn.classList.add('wrong');
+      } else if (isSel) {
+        btn.classList.add('selected');
+      }
     });
-    backdrop.querySelectorAll('.jump-item').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const nextIdx = Number(btn.dataset.idx);
-        const curQ = questions[currentIdx];
-        if (curQ && saveState !== 'saved') await flushSave(curQ.qid);
-        currentIdx = nextIdx;
-        editorTab = 'write';
-        close();
-        draw();
-      });
-    });
+
+    const fbSlot = panelEl.querySelector('#mcq-feedback-slot');
+    if (fbSlot && showFeedback) {
+      fbSlot.innerHTML = `
+        <div class="alert ${ans.is_correct ? 'alert-ok' : 'alert-err'} stack-sm" style="margin-top:12px">
+          <strong>${ans.is_correct ? 'Chính xác!' : `Chưa đúng. Đáp án đúng: ${escapeHtml(ans.correct_key)}`}</strong>
+          <div id="mcq-explanation-box" class="md-body"></div>
+        </div>
+      `;
+      renderSafeMarkdown(fbSlot.querySelector('#mcq-explanation-box'), ans.explanation_md || 'Không có giải thích bổ sung.');
+    }
   }
 
-  async function doSubmit() {
-    const curQ = questions[currentIdx];
-    if (curQ && saveState !== 'saved') {
-      await flushSave(curQ.qid);
+  function insertMarkdownSnippet(textarea, snippetType) {
+    const start = textarea.selectionStart ?? textarea.value.length;
+    const end = textarea.selectionEnd ?? textarea.value.length;
+    const selected = textarea.value.slice(start, end);
+    let insert = '';
+    if (snippetType === 'bold') insert = `**${selected || 'chữ đậm'}**`;
+    else if (snippetType === 'list') insert = `\n- ${selected || 'Ý chính'}`;
+    else if (snippetType === 'math') insert = `$${selected || 'H^+'}$`;
+    else if (snippetType === 'code') insert = `\n\`\`\`\n${selected || 'nội dung'}\n\`\`\`\n`;
+
+    textarea.value = textarea.value.slice(0, start) + insert + textarea.value.slice(end);
+    textarea.focus();
+    const cursor = start + insert.length;
+    textarea.setSelectionRange(cursor, cursor);
+    textarea.dispatchEvent(new Event('input'));
+  }
+
+  async function doSubmit(progressEl) {
+    if (currentIdx < questions.length && saveState !== 'saved') {
+      await flushSave(questions[currentIdx].qid);
     }
+
+    // Export any stale writeboards before submitting
     try {
+      const answersArr = questions.map((q) => answerMap.get(q.qid)).filter(Boolean);
+      await exportStaleBoards(attempt.id, answersArr, (done, total, qid) => {
+        if (progressEl) {
+          progressEl.textContent = `Đang xuất ảnh bảng viết ${done}/${total} (${qid})...`;
+        }
+      });
+    } catch (err) {
+      showToast(`Cảnh báo xuất ảnh bảng viết: ${err.message}`, 'warn');
+    }
+
+    try {
+      if (progressEl) progressEl.textContent = 'Đang nộp bài...';
       const res = await api.submitAttempt(attempt.id, { elapsed_sec: elapsedSec });
       setUnsavedChanges(false);
       if (res.status === 'graded') {
@@ -251,11 +331,12 @@ export async function renderAttempt(container, { attemptId }) {
         navigate(`/attempts/${attempt.id}/review`);
       }
     } catch (err) {
+      if (progressEl) progressEl.textContent = '';
       showToast(err.message, 'err');
     }
   }
 
-  function confirmSubmit() {
+  function openConfirmSubmitModal(progressEl) {
     const unanswered = questions.length - countAnswered();
     const backdrop = document.createElement('div');
     backdrop.className = 'modal-backdrop';
@@ -280,32 +361,349 @@ export async function renderAttempt(container, { attemptId }) {
     backdrop.querySelector('#cancel-submit-btn')?.addEventListener('click', close);
     backdrop.querySelector('#confirm-submit-btn')?.addEventListener('click', async (e) => {
       e.currentTarget.disabled = true;
-      e.currentTarget.textContent = 'Đang nộp...';
       close();
-      await doSubmit();
+      await doSubmit(progressEl);
     });
   }
 
-  function insertMarkdownSnippet(textarea, snippetType) {
-    const start = textarea.selectionStart ?? textarea.value.length;
-    const end = textarea.selectionEnd ?? textarea.value.length;
-    const selected = textarea.value.slice(start, end);
-    let insert = '';
-    if (snippetType === 'bold') insert = `**${selected || 'chữ đậm'}**`;
-    else if (snippetType === 'list') insert = `\n- ${selected || 'Ý chính'}`;
-    else if (snippetType === 'math') insert = `$${selected || 'H^+'}$`;
-    else if (snippetType === 'code') insert = `\n\`\`\`\n${selected || 'nội dung'}\n\`\`\`\n`;
+  function renderSubmitSummaryPanel(direction) {
+    const done = countAnswered();
+    const missing = questions
+      .map((q, idx) => ({ q, idx }))
+      .filter(({ q }) => !isAnswerDone(answerMap.get(q.qid)));
 
-    textarea.value = textarea.value.slice(0, start) + insert + textarea.value.slice(end);
-    textarea.focus();
-    const cursor = start + insert.length;
-    textarea.setSelectionRange(cursor, cursor);
-    textarea.dispatchEvent(new Event('input'));
+    panelEl.classList.remove('q-panel-slide-next', 'q-panel-slide-prev');
+    void panelEl.offsetWidth;
+    if (direction > 0) panelEl.classList.add('q-panel-slide-next');
+    else if (direction < 0) panelEl.classList.add('q-panel-slide-prev');
+
+    panelEl.innerHTML = `
+      <article class="card stack">
+        <div class="row-between">
+          <h2 class="section-title" style="margin:0">Tổng kết trước khi nộp bài</h2>
+          <span class="chip ${missing.length === 0 ? 'chip-ok' : 'chip-warn'}">${done}/${questions.length} câu đã làm</span>
+        </div>
+
+        ${
+          missing.length > 0
+            ? `<div class="alert alert-warn stack-sm">
+                <div><strong>Còn ${missing.length} câu chưa làm</strong> (chạm để nhảy tới):</div>
+                <div class="row-wrap">
+                  ${missing
+                    .map(
+                      ({ q, idx }) =>
+                        `<button class="btn btn-sm jump-missing-btn" data-idx="${idx}" type="button">${escapeHtml(q.qid)}</button>`
+                    )
+                    .join('')}
+                </div>
+              </div>`
+            : `<div class="alert alert-ok">Tất cả ${questions.length} câu hỏi đều đã có bài làm.</div>`
+        }
+
+        <div id="submit-progress-text" class="small muted"></div>
+
+        <div>
+          <button id="summary-submit-btn" class="btn btn-primary btn-block" type="button">
+            ${icon('check')} Nộp bài ngay
+          </button>
+        </div>
+      </article>
+    `;
+
+    panelEl.querySelectorAll('.jump-missing-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        carousel.goTo(Number(btn.dataset.idx), true);
+      });
+    });
+
+    const progText = panelEl.querySelector('#submit-progress-text');
+    panelEl.querySelector('#summary-submit-btn')?.addEventListener('click', () => {
+      openConfirmSubmitModal(progText);
+    });
   }
 
-  function onKeyDown(e) {
+  function renderConstructedSubTab(subSlot, q, ans) {
+    const activeSub = answerTabByQid.get(q.qid) || 'text';
+    panelEl.querySelectorAll('.seg-tab-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.sub === activeSub);
+    });
+
+    if (activeSub === 'text') {
+      subSlot.innerHTML = `
+        <div>
+          <div class="md-editor-bar">
+            <div class="row">
+              <button class="btn btn-sm ${editorMode === 'write' ? 'btn-primary' : 'btn-ghost'}" id="ed-tab-write" type="button">Viết</button>
+              <button class="btn btn-sm ${editorMode === 'preview' ? 'btn-primary' : 'btn-ghost'}" id="ed-tab-preview" type="button">Xem trước</button>
+            </div>
+            ${
+              editorMode === 'write'
+                ? `<div class="row-wrap">
+                    <button class="btn btn-sm md-tool-btn" data-tool="bold" type="button">Đậm</button>
+                    <button class="btn btn-sm md-tool-btn" data-tool="list" type="button">Danh sách</button>
+                    <button class="btn btn-sm md-tool-btn" data-tool="math" type="button">Công thức $</button>
+                    <button class="btn btn-sm md-tool-btn" data-tool="code" type="button">Khối mã</button>
+                  </div>`
+                : ''
+            }
+          </div>
+          ${
+            editorMode === 'write'
+              ? `<textarea id="essay-textarea" class="textarea md-editor-area" placeholder="Nhập bài làm bằng Markdown và công thức LaTeX ($...$ hoặc $$...$$)...">${escapeHtml(ans.text_answer || '')}</textarea>`
+              : `<div id="essay-preview-box" class="md-preview-box md-body"></div>`
+          }
+        </div>
+      `;
+
+      if (editorMode === 'preview') {
+        renderSafeMarkdown(subSlot.querySelector('#essay-preview-box'), ans.text_answer || '_Chưa có nội dung bài làm._');
+      }
+
+      subSlot.querySelector('#ed-tab-write')?.addEventListener('click', () => {
+        editorMode = 'write';
+        renderConstructedSubTab(subSlot, q, ans);
+      });
+      subSlot.querySelector('#ed-tab-preview')?.addEventListener('click', () => {
+        editorMode = 'preview';
+        renderConstructedSubTab(subSlot, q, ans);
+      });
+
+      const ta = subSlot.querySelector('#essay-textarea');
+      if (ta) {
+        ta.addEventListener('input', () => {
+          ans.text_answer = ta.value;
+          scheduleAutosave(q.qid);
+        });
+        subSlot.querySelectorAll('.md-tool-btn').forEach((btn) => {
+          btn.addEventListener('click', () => insertMarkdownSnippet(ta, btn.dataset.tool));
+        });
+      }
+      return;
+    }
+
+    if (activeSub === 'board') {
+      mountBoardTab(subSlot, {
+        attemptId: attempt.id,
+        qid: q.qid,
+        question: q,
+        lesson,
+        answer: ans,
+        refPaneFactory: createRefPane,
+        onChange: (boardMeta, newBoardAttachments) => {
+          ans.board = boardMeta;
+          if (Array.isArray(newBoardAttachments)) {
+            const nonBoard = (ans.attachments || []).filter((f) => f.source !== 'board');
+            ans.attachments = [...newBoardAttachments, ...nonBoard];
+          }
+          refreshHeaderAndRail();
+        },
+      });
+      return;
+    }
+
+    // Attachments sub-tab (manual camera / file uploads)
+    const uploadAtts = (ans.attachments || []).filter((f) => f.source !== 'board');
+    subSlot.innerHTML = `
+      <div class="card stack-sm" style="padding:12px;background:var(--bg)">
+        <div class="row-between">
+          <strong>Ảnh chụp / tải lên (${uploadAtts.length}/6)</strong>
+          <span class="small muted">PNG / JPG / WebP · tối đa 8 MB</span>
+        </div>
+        <div class="row-wrap">
+          <label class="btn btn-sm" style="cursor:pointer">
+            ${icon('camera')} Chụp ảnh
+            <input id="att-camera-input" type="file" accept="image/*" capture="environment" hidden ${uploadAtts.length >= 6 ? 'disabled' : ''} />
+          </label>
+          <label class="btn btn-sm" style="cursor:pointer">
+            ${icon('image')} Chọn ảnh từ máy
+            <input id="att-file-input" type="file" accept="image/png,image/jpeg,image/webp" hidden ${uploadAtts.length >= 6 ? 'disabled' : ''} />
+          </label>
+        </div>
+        ${
+          uploadAtts.length > 0
+            ? `<div class="att-grid">
+                ${uploadAtts
+                  .map(
+                    (f) => `
+                    <div class="att-thumb">
+                      <a href="${escapeHtml(resolveRelUrl(f.url))}" target="_blank" rel="noopener">
+                        <img src="${escapeHtml(resolveRelUrl(f.url))}" alt="${escapeHtml(f.filename)}" />
+                      </a>
+                      <div class="att-thumb-foot">
+                        <span class="mono" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(f.filename)}</span>
+                        <button class="att-del-btn" data-att-id="${f.id}" type="button" title="Xóa ảnh">${icon('trash')}</button>
+                      </div>
+                    </div>
+                  `
+                  )
+                  .join('')}
+              </div>`
+            : '<div class="small muted">Chưa có ảnh đính kèm cho câu này.</div>'
+        }
+      </div>
+    `;
+
+    const handleUpload = async (file) => {
+      if (!file) return;
+      try {
+        showToast('Đang tải ảnh lên...', 'info', 2000);
+        const uploaded = await api.uploadAttachment(attempt.id, q.qid, file);
+        ans.attachments = [...(ans.attachments || []), { ...uploaded, source: 'upload' }];
+        ans.grade_status = 'answered';
+        showToast(`Đã đính kèm ${uploaded.filename}.`, 'ok');
+        refreshHeaderAndRail();
+        renderConstructedSubTab(subSlot, q, ans);
+      } catch (err) {
+        showToast(err.message, 'err');
+      }
+    };
+
+    subSlot.querySelector('#att-camera-input')?.addEventListener('change', (e) => {
+      handleUpload(e.target.files?.[0]);
+      e.target.value = '';
+    });
+    subSlot.querySelector('#att-file-input')?.addEventListener('change', (e) => {
+      handleUpload(e.target.files?.[0]);
+      e.target.value = '';
+    });
+    subSlot.querySelectorAll('.att-del-btn').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = Number(btn.dataset.attId);
+        try {
+          await api.deleteAttachment(id);
+          ans.attachments = (ans.attachments || []).filter((f) => f.id !== id);
+          showToast('Đã xóa ảnh đính kèm.', 'ok');
+          refreshHeaderAndRail();
+          renderConstructedSubTab(subSlot, q, ans);
+        } catch (err) {
+          showToast(err.message, 'err');
+        }
+      });
+    });
+  }
+
+  function renderQuestionPanel(idx, direction = 0) {
+    if (idx >= questions.length) {
+      renderSubmitSummaryPanel(direction);
+      return;
+    }
+
+    const q = questions[idx];
+    if (!q) {
+      panelEl.innerHTML = `<div class="card empty-state">Bài học này chưa có câu hỏi nào.</div>`;
+      return;
+    }
+
+    const ans = answerMap.get(q.qid) || { qid: q.qid, text_answer: '', choice_key: null, attachments: [], board: null };
+
+    panelEl.classList.remove('q-panel-slide-next', 'q-panel-slide-prev');
+    void panelEl.offsetWidth;
+    if (direction > 0) panelEl.classList.add('q-panel-slide-next');
+    else if (direction < 0) panelEl.classList.add('q-panel-slide-prev');
+
+    if (q.type === 'mcq') {
+      panelEl.innerHTML = `
+        <article class="card stack-sm">
+          <div class="row-between">
+            <div class="row-wrap">
+              <span class="chip chip-accent">${escapeHtml(q.qid)}</span>
+              <span class="chip">Trắc nghiệm</span>
+            </div>
+            <span class="small muted"><strong>${formatScore(q.points)}</strong> điểm</span>
+          </div>
+          <div id="question-prompt-box" class="md-body" style="margin-top:4px"></div>
+          ${
+            q.background_asset_url
+              ? `<div><img src="${escapeHtml(resolveRelUrl(q.background_asset_url))}" alt="${escapeHtml(q.background_asset || '')}" style="border-radius:8px;border:1px solid var(--border)" /></div>`
+              : ''
+          }
+          <div class="mcq-options" role="radiogroup" aria-label="Chọn đáp án">
+            ${(q.options || [])
+              .map(
+                (opt) => `
+                <button class="mcq-option" data-choice="${escapeHtml(opt.key)}" type="button">
+                  <span class="mcq-key">${escapeHtml(opt.key)}</span>
+                  <span class="md-body mcq-opt-text" data-opt-key="${escapeHtml(opt.key)}" style="flex:1"></span>
+                </button>
+              `
+              )
+              .join('')}
+          </div>
+          <div class="small muted" style="margin-top:6px">Mẹo: nhấn phím 1-4 hoặc A-D để chọn nhanh, mũi tên trái/phải để chuyển câu.</div>
+          <div id="mcq-feedback-slot"></div>
+        </article>
+      `;
+
+      renderSafeMarkdown(panelEl.querySelector('#question-prompt-box'), q.prompt_md || '');
+      (q.options || []).forEach((opt) => {
+        const el = panelEl.querySelector(`.mcq-opt-text[data-opt-key="${CSS.escape(opt.key)}"]`);
+        if (el) renderSafeMarkdown(el, opt.text || '');
+      });
+      updateMcqDomInPlace(q, ans);
+
+      panelEl.querySelectorAll('.mcq-option').forEach((btn) => {
+        btn.addEventListener('click', () => selectMcqOption(q, btn.dataset.choice));
+      });
+    } else {
+      const uploadCount = (ans.attachments || []).filter((f) => f.source !== 'board').length;
+      const boardBadge = ans.board && ans.board.items_count > 0 ? ` (${ans.board.pages} tr.)` : '';
+
+      panelEl.innerHTML = `
+        <article class="card stack-sm">
+          <div class="row-between">
+            <div class="row-wrap">
+              <span class="chip chip-accent">${escapeHtml(q.qid)}</span>
+              <span class="chip">${q.type === 'lab' ? 'Thực hành / Lab' : 'Tự luận'}</span>
+            </div>
+            <span class="small muted"><strong>${formatScore(q.points)}</strong> điểm</span>
+          </div>
+          <div id="question-prompt-box" class="md-body" style="margin-top:4px"></div>
+          ${
+            q.background_asset_url
+              ? `<div><img src="${escapeHtml(resolveRelUrl(q.background_asset_url))}" alt="${escapeHtml(q.background_asset || '')}" style="border-radius:8px;border:1px solid var(--border)" /></div>`
+              : ''
+          }
+          <div class="seg-tabs" role="tablist" aria-label="Chế độ trả lời">
+            <button class="seg-tab-btn" data-sub="text" type="button">${icon('edit')} Soạn thảo</button>
+            <button class="seg-tab-btn" data-sub="board" type="button">${icon('pen')} Bảng viết${escapeHtml(boardBadge)}</button>
+            <button class="seg-tab-btn" data-sub="attachments" type="button">${icon('image')} Ảnh đính kèm (${uploadCount})</button>
+          </div>
+          <div id="constructed-sub-slot" class="stack-sm"></div>
+        </article>
+      `;
+
+      renderSafeMarkdown(panelEl.querySelector('#question-prompt-box'), q.prompt_md || '');
+      const subSlot = panelEl.querySelector('#constructed-sub-slot');
+
+      panelEl.querySelectorAll('.seg-tab-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          answerTabByQid.set(q.qid, btn.dataset.sub);
+          renderConstructedSubTab(subSlot, q, ans);
+        });
+      });
+
+      renderConstructedSubTab(subSlot, q, ans);
+    }
+  }
+
+  const carousel = createQuestionCarousel(railMount, {
+    items: buildRailItems(),
+    initialIndex: 0,
+    onSelect: async (nextIdx, prevIdx) => {
+      if (prevIdx < questions.length && saveState !== 'saved') {
+        await flushSave(questions[prevIdx].qid);
+      }
+      currentIdx = nextIdx;
+      editorMode = 'write';
+      renderQuestionPanel(currentIdx, nextIdx - prevIdx);
+    },
+  });
+
+  function onMcqKeyDown(e) {
     const tag = (e.target?.tagName || '').toLowerCase();
-    if (tag === 'textarea' || tag === 'input' || tag === 'select') return;
+    if (tag === 'textarea' || tag === 'input' || tag === 'select' || e.target?.isContentEditable) return;
+    if (document.querySelector('.wb-overlay')) return;
+    if (currentIdx >= questions.length) return;
     const q = questions[currentIdx];
     if (!q || q.type !== 'mcq') return;
     const key = e.key.toUpperCase();
@@ -325,380 +723,18 @@ export async function renderAttempt(container, { attemptId }) {
     }
   }
 
-  window.addEventListener('keydown', onKeyDown);
+  window.addEventListener('keydown', onMcqKeyDown);
 
-  function draw() {
-    const q = questions[currentIdx];
-    if (!q) {
-      container.innerHTML = `<div class="card empty-state">Bài học này chưa có câu hỏi nào.</div>`;
-      return;
-    }
-    const ans = answerMap.get(q.qid) || { qid: q.qid, text_answer: '', choice_key: null, attachments: [] };
-    const remaining = attempt.time_limit_sec ? attempt.time_limit_sec - elapsedSec : null;
-    const timerHtml =
-      remaining !== null
-        ? `<span id="attempt-timer-badge" class="timer-badge ${remaining < 0 ? 'overtime' : ''}">${icon('clock')} <span class="timer-text">${remaining < 0 ? `Quá giờ ${formatTimer(-remaining)}` : formatTimer(remaining)}</span></span>`
-        : '';
-
-    const hasRefPane = Boolean(lesson.lecture_md || (lesson.resources && lesson.resources.length > 0));
-
-    let answerHtml = '';
-    if (q.type === 'mcq') {
-      const showFeedback = attempt.mode === 'practice' && ans.grade_status === 'graded';
-      answerHtml = `
-        <div class="mcq-options" role="radiogroup" aria-label="Chọn đáp án">
-          ${(q.options || [])
-            .map((opt) => {
-              const isSel = ans.choice_key === opt.key;
-              let cls = isSel ? 'selected' : '';
-              if (showFeedback) {
-                if (opt.key === ans.correct_key) cls = 'correct';
-                else if (isSel && opt.key !== ans.correct_key) cls = 'wrong';
-              }
-              return `
-                <button class="mcq-option ${cls}" data-choice="${escapeHtml(opt.key)}" type="button">
-                  <span class="mcq-key">${escapeHtml(opt.key)}</span>
-                  <span class="md-body mcq-opt-text" data-opt-key="${escapeHtml(opt.key)}" style="flex:1"></span>
-                </button>
-              `;
-            })
-            .join('')}
-        </div>
-        <div class="small muted" style="margin-top:8px">Mẹo: nhấn phím 1-4 hoặc A-D để chọn nhanh.</div>
-        ${
-          showFeedback
-            ? `<div class="alert ${ans.is_correct ? 'alert-ok' : 'alert-err'} stack-sm" style="margin-top:12px">
-                <strong>${ans.is_correct ? 'Chính xác!' : `Chưa đúng. Đáp án đúng: ${escapeHtml(ans.correct_key)}`}</strong>
-                <div id="mcq-explanation-box" class="md-body"></div>
-              </div>`
-            : ''
-        }
-      `;
-    } else {
-      const atts = ans.attachments || [];
-      answerHtml = `
-        <div class="stack" style="margin-top:12px">
-          <div>
-            <div class="md-editor-bar">
-              <div class="row">
-                <button class="btn btn-sm ${editorTab === 'write' ? 'btn-primary' : 'btn-ghost'}" id="ed-tab-write" type="button">Viết</button>
-                <button class="btn btn-sm ${editorTab === 'preview' ? 'btn-primary' : 'btn-ghost'}" id="ed-tab-preview" type="button">Xem trước</button>
-              </div>
-              ${
-                editorTab === 'write'
-                  ? `<div class="row-wrap">
-                      <button class="btn btn-sm md-tool-btn" data-tool="bold" type="button">Đậm</button>
-                      <button class="btn btn-sm md-tool-btn" data-tool="list" type="button">Danh sách</button>
-                      <button class="btn btn-sm md-tool-btn" data-tool="math" type="button">Công thức $</button>
-                      <button class="btn btn-sm md-tool-btn" data-tool="code" type="button">Khối mã</button>
-                    </div>`
-                  : ''
-              }
-            </div>
-            ${
-              editorTab === 'write'
-                ? `<textarea id="essay-textarea" class="textarea md-editor-area" placeholder="Nhập bài làm bằng Markdown và công thức LaTeX ($...$ hoặc $$...$$)...">${escapeHtml(ans.text_answer || '')}</textarea>`
-                : `<div id="essay-preview-box" class="md-preview-box md-body"></div>`
-            }
-          </div>
-
-          <div class="card stack-sm" style="padding:12px">
-            <div class="row-between">
-              <strong>Đính kèm ảnh bài viết tay (${atts.length}/6)</strong>
-              <span class="small muted">PNG / JPG / WebP · tối đa 8 MB</span>
-            </div>
-            <div class="row-wrap">
-              <label class="btn btn-sm" style="cursor:pointer">
-                ${icon('camera')} Chụp ảnh
-                <input id="att-camera-input" type="file" accept="image/*" capture="environment" hidden ${atts.length >= 6 ? 'disabled' : ''} />
-              </label>
-              <label class="btn btn-sm" style="cursor:pointer">
-                ${icon('image')} Chọn ảnh từ máy
-                <input id="att-file-input" type="file" accept="image/png,image/jpeg,image/webp" hidden ${atts.length >= 6 ? 'disabled' : ''} />
-              </label>
-            </div>
-            ${
-              atts.length > 0
-                ? `<div class="att-grid">
-                    ${atts
-                      .map(
-                        (f) => `
-                        <div class="att-thumb">
-                          <a href="${escapeHtml(resolveRelUrl(f.url))}" target="_blank" rel="noopener">
-                            <img src="${escapeHtml(resolveRelUrl(f.url))}" alt="${escapeHtml(f.filename)}" />
-                          </a>
-                          <div class="att-thumb-foot">
-                            <span class="mono" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(f.filename)}</span>
-                            <button class="att-del-btn" data-att-id="${f.id}" type="button" title="Xóa ảnh">${icon('trash')}</button>
-                          </div>
-                        </div>
-                      `
-                      )
-                      .join('')}
-                  </div>`
-                : '<div class="small muted">Chưa có ảnh đính kèm cho câu này.</div>'
-            }
-          </div>
-        </div>
-      `;
-    }
-
-    container.innerHTML = `
-      <div class="stack">
-        <div class="attempt-topbar">
-          <div class="row-wrap">
-            <a class="btn btn-sm btn-ghost" href="#/subjects/${encodeURIComponent(attempt.subject_id)}/${encodeURIComponent(attempt.lesson_code)}">${icon('arrowLeft')} Bài học</a>
-            <strong>${escapeHtml(attempt.lesson_key)} · Lượt ${attempt.attempt_no}</strong>
-            <span class="chip">${escapeHtml(attempt.mode)}</span>
-          </div>
-          <div class="row-wrap">
-            <span id="attempt-progress-text" class="chip chip-accent">${countAnswered()}/${questions.length} câu</span>
-            ${timerHtml}
-            <span id="save-status-chip" class="chip chip-ok">Đã lưu</span>
-          </div>
-        </div>
-
-        <div class="row" style="align-items:center">
-          <div class="q-chip-strip" style="flex:1">
-            ${questions
-              .map((item, idx) => {
-                const a = answerMap.get(item.qid);
-                const done = Boolean(
-                  a && (a.choice_key || (a.text_answer && a.text_answer.trim()) || (a.attachments && a.attachments.length))
-                );
-                const cls = idx === currentIdx ? 'current' : done ? 'answered' : '';
-                return `<button class="q-chip ${cls}" data-idx="${idx}" type="button">${escapeHtml(item.qid)}</button>`;
-              })
-              .join('')}
-          </div>
-          <button class="btn btn-sm" id="quick-jump-btn" type="button" title="Bảng chọn nhanh">${icon('grid')}</button>
-        </div>
-
-        <div class="split-workspace ${hasRefPane ? 'split-enabled' : ''}" id="split-ws" style="--split-left-pct:${splitPct}%">
-          ${
-            hasRefPane
-              ? `<aside class="split-left">
-                  <div class="card stack-sm">
-                    <div class="row">
-                      <button class="btn btn-sm ${leftTab === 'lecture' ? 'btn-primary' : 'btn-ghost'}" id="left-tab-lecture" type="button">Bài giảng</button>
-                      <button class="btn btn-sm ${leftTab === 'materials' ? 'btn-primary' : 'btn-ghost'}" id="left-tab-materials" type="button">Tài liệu (${(lesson.resources || []).length})</button>
-                    </div>
-                    <div id="split-left-content" class="md-body"></div>
-                  </div>
-                </aside>
-                <div class="split-divider" id="split-divider" title="Kéo để chỉnh độ rộng"></div>`
-              : ''
-          }
-
-          <section class="split-right">
-            <article class="card stack-sm">
-              <div class="row-between">
-                <div class="row-wrap">
-                  <span class="chip chip-accent">${escapeHtml(q.qid)}</span>
-                  <span class="chip">${q.type === 'mcq' ? 'Trắc nghiệm' : q.type === 'lab' ? 'Thực hành / Lab' : 'Tự luận'}</span>
-                </div>
-                <span class="small muted"><strong>${formatScore(q.points)}</strong> điểm</span>
-              </div>
-
-              <div id="question-prompt-box" class="md-body" style="margin-top:4px"></div>
-
-              ${
-                q.background_asset_url
-                  ? `<div style="margin-top:8px"><img src="${escapeHtml(resolveRelUrl(q.background_asset_url))}" alt="${escapeHtml(q.background_asset || '')}" style="border-radius:8px;border:1px solid var(--border)" /></div>`
-                  : ''
-              }
-
-              ${answerHtml}
-            </article>
-          </section>
-        </div>
-
-        <div class="bottom-bar">
-          <div class="bottom-bar-inner">
-            <button class="btn" id="prev-q-btn" type="button" ${currentIdx === 0 ? 'disabled' : ''}>${icon('arrowLeft')} Trước</button>
-            <button class="btn btn-primary" id="submit-att-btn" type="button">${icon('check')} Nộp bài</button>
-            <button class="btn" id="next-q-btn" type="button" ${currentIdx >= questions.length - 1 ? 'disabled' : ''}>Sau ${icon('arrowRight')}</button>
-          </div>
-        </div>
-      </div>
-    `;
-
-    updateSaveBadge();
-
-    // Render Markdown/KaTeX safely
-    renderSafeMarkdown(container.querySelector('#question-prompt-box'), q.prompt_md || '');
-    if (q.type === 'mcq') {
-      (q.options || []).forEach((opt) => {
-        const el = container.querySelector(`.mcq-opt-text[data-opt-key="${CSS.escape(opt.key)}"]`);
-        if (el) renderSafeMarkdown(el, opt.text || '');
-      });
-      const expBox = container.querySelector('#mcq-explanation-box');
-      if (expBox) renderSafeMarkdown(expBox, ans.explanation_md || 'Không có giải thích bổ sung.');
-    } else if (editorTab === 'preview') {
-      renderSafeMarkdown(container.querySelector('#essay-preview-box'), ans.text_answer || '_Chưa có nội dung bài làm._');
-    }
-
-    // Left reference pane on desktop >= 1000px
-    const leftBox = container.querySelector('#split-left-content');
-    if (leftBox) {
-      if (leftTab === 'lecture') {
-        renderSafeMarkdown(leftBox, lesson.lecture_md || '_Không có bài giảng Markdown._');
-      } else {
-        const resList = lesson.resources || [];
-        leftBox.innerHTML =
-          resList.length === 0
-            ? '<div class="small muted">Chưa có tài liệu.</div>'
-            : resList
-                .map(
-                  (r, i) => `
-                  <div class="row-between" style="padding:6px 0;border-bottom:1px solid var(--border)">
-                    <span class="small">${escapeHtml(r.title)}</span>
-                    <button class="btn btn-sm ref-res-btn" data-idx="${i}" type="button">Xem</button>
-                  </div>
-                `
-                )
-                .join('');
-        leftBox.querySelectorAll('.ref-res-btn').forEach((b) => {
-          b.addEventListener('click', () => {
-            const item = resList[Number(b.dataset.idx)];
-            if (item) openResourcePreviewModal(item);
-          });
-        });
-      }
-    }
-
-    container.querySelector('#left-tab-lecture')?.addEventListener('click', () => {
-      leftTab = 'lecture';
-      draw();
-    });
-    container.querySelector('#left-tab-materials')?.addEventListener('click', () => {
-      leftTab = 'materials';
-      draw();
-    });
-
-    // Resizable split divider
-    const divider = container.querySelector('#split-divider');
-    const ws = container.querySelector('#split-ws');
-    if (divider && ws) {
-      divider.addEventListener('mousedown', (ev) => {
-        ev.preventDefault();
-        const rect = ws.getBoundingClientRect();
-        const onMove = (moveEv) => {
-          const pct = ((moveEv.clientX - rect.left) / rect.width) * 100;
-          splitPct = Math.max(25, Math.min(65, Math.round(pct)));
-          ws.style.setProperty('--split-left-pct', `${splitPct}%`);
-        };
-        const onUp = () => {
-          prefs.setSplitPct(splitPct);
-          window.removeEventListener('mousemove', onMove);
-          window.removeEventListener('mouseup', onUp);
-        };
-        window.addEventListener('mousemove', onMove);
-        window.addEventListener('mouseup', onUp);
-      });
-    }
-
-    // Question chips & navigation
-    container.querySelectorAll('.q-chip').forEach((chip) => {
-      chip.addEventListener('click', async () => {
-        const nextIdx = Number(chip.dataset.idx);
-        if (nextIdx === currentIdx) return;
-        if (saveState !== 'saved') await flushSave(q.qid);
-        currentIdx = nextIdx;
-        editorTab = 'write';
-        draw();
-      });
-    });
-
-    container.querySelector('#quick-jump-btn')?.addEventListener('click', openQuickJumpModal);
-    container.querySelector('#prev-q-btn')?.addEventListener('click', async () => {
-      if (currentIdx > 0) {
-        if (saveState !== 'saved') await flushSave(q.qid);
-        currentIdx -= 1;
-        editorTab = 'write';
-        draw();
-      }
-    });
-    container.querySelector('#next-q-btn')?.addEventListener('click', async () => {
-      if (currentIdx < questions.length - 1) {
-        if (saveState !== 'saved') await flushSave(q.qid);
-        currentIdx += 1;
-        editorTab = 'write';
-        draw();
-      }
-    });
-    container.querySelector('#submit-att-btn')?.addEventListener('click', confirmSubmit);
-
-    // MCQ handlers
-    container.querySelectorAll('.mcq-option').forEach((btn) => {
-      btn.addEventListener('click', () => selectMcqOption(q, btn.dataset.choice));
-    });
-
-    // Essay / Lab handlers
-    container.querySelector('#ed-tab-write')?.addEventListener('click', () => {
-      editorTab = 'write';
-      draw();
-    });
-    container.querySelector('#ed-tab-preview')?.addEventListener('click', () => {
-      editorTab = 'preview';
-      draw();
-    });
-
-    const textarea = container.querySelector('#essay-textarea');
-    if (textarea) {
-      textarea.addEventListener('input', () => {
-        ans.text_answer = textarea.value;
-        scheduleAutosave(q.qid);
-      });
-      container.querySelectorAll('.md-tool-btn').forEach((btn) => {
-        btn.addEventListener('click', () => insertMarkdownSnippet(textarea, btn.dataset.tool));
-      });
-    }
-
-    const handleUpload = async (file) => {
-      if (!file) return;
-      try {
-        showToast('Đang tải ảnh lên...', 'info', 2000);
-        const uploaded = await api.uploadAttachment(attempt.id, q.qid, file);
-        ans.attachments = [...(ans.attachments || []), uploaded];
-        ans.grade_status = 'answered';
-        showToast(`Đã đính kèm ${uploaded.filename}.`, 'ok');
-        draw();
-      } catch (err) {
-        showToast(err.message, 'err');
-      }
-    };
-
-    container.querySelector('#att-camera-input')?.addEventListener('change', (e) => {
-      handleUpload(e.target.files?.[0]);
-      e.target.value = '';
-    });
-    container.querySelector('#att-file-input')?.addEventListener('change', (e) => {
-      handleUpload(e.target.files?.[0]);
-      e.target.value = '';
-    });
-
-    container.querySelectorAll('.att-del-btn').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const id = Number(btn.dataset.attId);
-        try {
-          await api.deleteAttachment(id);
-          ans.attachments = (ans.attachments || []).filter((f) => f.id !== id);
-          showToast('Đã xóa ảnh đính kèm.', 'ok');
-          draw();
-        } catch (err) {
-          showToast(err.message, 'err');
-        }
-      });
-    });
-  }
-
-  draw();
+  refreshHeaderAndRail();
+  updateSaveBadge();
+  renderQuestionPanel(0, 0);
 
   return () => {
     window.clearInterval(timerInterval);
     if (saveTimer) window.clearTimeout(saveTimer);
-    window.removeEventListener('keydown', onKeyDown);
+    window.removeEventListener('keydown', onMcqKeyDown);
+    carousel.destroy();
+    refPane.destroy();
     setUnsavedChanges(false);
   };
 }

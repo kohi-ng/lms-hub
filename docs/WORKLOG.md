@@ -203,3 +203,14 @@ Nhánh phát triển: `feat/lms-v2` (tách từ commit gốc `854b9a4` trên `ma
   - `backend/boards.py`: xác thực `.pnote` v2 (9 loại `k`, 1–20 trang, <= 5 MB), `GET/PUT .../board` với khóa lạc quan `base_rev` (`409 CONFLICT` trả kèm `server`), `POST .../board/images` thay thế nguyên tử PNG trang bảng viết.
   - `backend/files.py`, `backend/importer.py`, `backend/watcher.py`, `backend/service.py`, `backend/export.py`, `backend/errors.py`, `backend/schemas.py`, `backend/main.py`, `docs/API.md` (mục v2.1): chặn `_trash/` ở `/api/files/`, importer và watcher bỏ qua `courses/_trash/`, mọi thao tác ghi/sửa/xóa/khôi phục Thư viện đi qua khóa dùng chung `AutoSyncManager.run_library_mutation`, nộp bài ghi `<qid>_board.pnote` và liệt kê PNG bảng viết kèm `(bảng viết, trang n)` + cảnh báo `board_images_stale`.
 - **Kiểm chứng (`pytest -q`)**: `50 passed, 1 warning in 10.18s` (44 test cũ + `test_migration_002.py`, `test_library_manage.py`, `test_boards.py`).
+
+### Phase 2: Màn hình làm bài (Thanh câu hỏi băng chuyền, Khung tài liệu RefPane, 3 tab trả lời)
+- **Đã tạo/cập nhật**:
+  - `frontend/js/icons.js`: bổ sung bộ SVG icon đầy đủ cho băng chuyền, khung tài liệu, bảng viết và thư viện (0 emoji).
+  - `frontend/js/api.js`: bổ sung toàn bộ endpoint v2.1 (Thư viện quản lý được + Bảng viết `.pnote`/PNG), hỗ trợ `ApiClientError.data` (nhận `server` khi 409) và `keepalive`.
+  - `frontend/js/components/carousel.js`: thanh câu hỏi băng chuyền 1 dòng cố định (`sticky`), hiệu ứng thu phóng theo khoảng cách (`--d`), mặt nạ mờ 2 mép, hỗ trợ chuột/cảm ứng/`scrollend` + fallback 130ms, tab cuối `Nộp bài` (bỏ hẳn thanh nổi `.bottom-bar`), tách sẵn hàm thuần `computeCenterIndex` & `computeItemDistance`.
+  - `frontend/js/components/refpane.js`: khung tài liệu dùng chung cho màn Làm bài và Bảng viết — hỗ trợ kéo mượt Pointer Events + nút nấc (`Thu gọn | 1/3 | 1/2 | 2/3 | Toàn khung`), chuyển đổi vị trí `Trái / Trên`, 3 tầng tài liệu + xem trước Markdown/PDF/ảnh trực tiếp, lưu trạng thái `localStorage` (`lms_refpane_v2`, kế thừa `lms_split_left_pct`).
+  - `frontend/js/views/attempt.js`, `frontend/css/attempt.css`, `frontend/js/wb/ui.js` (stub Phase 2), `frontend/js/app.js`, `frontend/index.html`: giữ nguyên khung vỏ khi đổi câu hỏi (chỉ hoán đổi nội dung câu hỏi), thanh 3 tab `Soạn thảo | Bảng viết | Ảnh đính kèm`, tab `Nộp bài` tóm tắt tiến độ + xuất ảnh bảng viết lỗi thời trước khi nộp.
+- **Kiểm chứng**:
+  - Kiểm tra vệ sinh (0 emoji, 0 CDN), `node --check` toàn bộ JS mới/sửa, import chạy trực tiếp helper thuần của `carousel.js` & `refpane.js` bằng Node v22.
+  - `.venv/bin/pytest -q`: `50 passed, 1 warning in 6.82s`.

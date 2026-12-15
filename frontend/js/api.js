@@ -6,20 +6,22 @@ export function resolveRelUrl(relPath) {
 }
 
 export class ApiClientError extends Error {
-  constructor(message, code = 'INTERNAL', status = 0) {
+  constructor(message, code = 'INTERNAL', status = 0, data = null) {
     super(message);
     this.code = code;
     this.status = status;
+    this.data = data;
   }
 }
 
-async function request(method, relPath, { body, isForm = false } = {}) {
+async function request(method, relPath, { body, isForm = false, keepalive = false } = {}) {
   const url = resolveRelUrl(relPath);
   const opts = {
     method,
     cache: 'no-store',
     headers: {},
   };
+  if (keepalive) opts.keepalive = true;
 
   if (body !== undefined) {
     if (isForm) {
@@ -53,7 +55,7 @@ async function request(method, relPath, { body, isForm = false } = {}) {
     const errObj = data && typeof data === 'object' ? data.error : null;
     const msg = (errObj && errObj.message) || `Yêu cầu thất bại (HTTP ${res.status}).`;
     const code = (errObj && errObj.code) || 'INTERNAL';
-    throw new ApiClientError(msg, code, res.status);
+    throw new ApiClientError(msg, code, res.status, data);
   }
 
   return data;
@@ -88,6 +90,19 @@ export const api = {
   },
   deleteAttachment: (attachmentId) =>
     request('DELETE', `api/attachments/${encodeURIComponent(attachmentId)}`),
+  getBoard: (attemptId, qid) =>
+    request('GET', `api/attempts/${encodeURIComponent(attemptId)}/answers/${encodeURIComponent(qid)}/board`),
+  putBoard: (attemptId, qid, payload, opts = {}) =>
+    request('PUT', `api/attempts/${encodeURIComponent(attemptId)}/answers/${encodeURIComponent(qid)}/board`, {
+      body: payload,
+      keepalive: Boolean(opts.keepalive),
+    }),
+  uploadBoardImages: (attemptId, qid, formData) =>
+    request(
+      'POST',
+      `api/attempts/${encodeURIComponent(attemptId)}/answers/${encodeURIComponent(qid)}/board/images`,
+      { body: formData, isForm: true }
+    ),
   submitAttempt: (attemptId, payload = {}) =>
     request('POST', `api/attempts/${encodeURIComponent(attemptId)}/submit`, { body: payload }),
   getPackage: (attemptId) =>
@@ -105,8 +120,18 @@ export const api = {
     if (params.scope) qs.set('scope', params.scope);
     if (params.subject_id) qs.set('subject_id', params.subject_id);
     if (params.lesson_code) qs.set('lesson_code', params.lesson_code);
+    if (params.lesson_key) qs.set('lesson_key', params.lesson_key);
+    if (params.with_parents) qs.set('with_parents', '1');
+    if (params.kind) qs.set('kind', params.kind);
+    if (params.q) qs.set('q', params.q);
+    if (params.include_trashed) qs.set('include_trashed', '1');
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     return request('GET', `api/library${suffix}`);
   },
+  uploadLibrary: (formData) => request('POST', 'api/library/upload', { body: formData, isForm: true }),
+  createLibraryNote: (payload) => request('POST', 'api/library/notes', { body: payload }),
+  patchLibrary: (id, payload) => request('PATCH', `api/library/${encodeURIComponent(id)}`, { body: payload }),
+  deleteLibrary: (id) => request('DELETE', `api/library/${encodeURIComponent(id)}`),
+  restoreLibrary: (id) => request('POST', `api/library/${encodeURIComponent(id)}/restore`),
   fetchTextFile: (relUrl) => request('GET', relUrl),
 };

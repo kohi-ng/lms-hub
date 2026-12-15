@@ -1,0 +1,424 @@
+/* Phase 2: Attempt Screen — Carousel Rail & Adaptive RefPane */
+
+.attempt-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* Adaptive RefPane Layout */
+.ref-layout {
+  display: flex;
+  min-width: 0;
+  gap: 0;
+}
+
+.ref-layout.dock-left {
+  flex-direction: row;
+  align-items: flex-start;
+}
+
+.ref-layout.dock-top {
+  flex-direction: column;
+}
+
+.ref-pane {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.ref-layout.dock-left .ref-pane {
+  position: sticky;
+  top: calc(var(--header-h) + 10px);
+  flex: 0 0 var(--ref-size, 33%);
+  max-height: calc(100dvh - var(--header-h) - 24px);
+}
+
+.ref-layout.dock-left.ref-collapsed .ref-pane {
+  flex: 0 0 auto;
+  width: auto;
+  max-width: 240px;
+}
+
+.ref-layout.dock-top .ref-pane {
+  width: 100%;
+  height: calc(var(--ref-size, 33%) * 0.72dvh);
+  min-height: 44px;
+  max-height: 75dvh;
+}
+
+.ref-layout.dock-top.ref-collapsed .ref-pane {
+  height: auto;
+}
+
+.ref-layout.ref-collapsed .ref-pane-body {
+  display: none;
+}
+
+.ref-pane-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+  min-height: 44px;
+}
+
+.ref-layout.ref-collapsed .ref-pane-header {
+  border-bottom: none;
+}
+
+.ref-pane-tabs, .ref-pane-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.ref-tab-btn, .ref-chip-btn, .ref-icon-btn {
+  min-height: 32px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
+.ref-tab-btn.active {
+  background: var(--surface);
+  color: var(--accent);
+  border-color: var(--border);
+}
+
+.ref-chip-btn {
+  border-color: var(--border);
+  background: var(--surface);
+  font-size: 0.74rem;
+  padding: 0 7px;
+}
+
+.ref-chip-btn.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.ref-icon-btn {
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0;
+  border-color: var(--border);
+  background: var(--surface);
+}
+
+.ref-pane-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px;
+  min-height: 0;
+}
+
+.ref-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ref-group-title {
+  font-size: 0.74rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  margin-bottom: 2px;
+}
+
+.ref-file-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 40px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg);
+  text-align: left;
+  cursor: pointer;
+}
+
+.ref-file-row:hover {
+  border-color: var(--accent);
+}
+
+.ref-file-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+/* Pointer-friendly drag divider (>= 44px hit target) */
+.ref-divider {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: none;
+  user-select: none;
+  flex-shrink: 0;
+  z-index: 5;
+}
+
+.ref-layout.dock-left .ref-divider {
+  width: 22px;
+  min-height: 240px;
+  align-self: stretch;
+  cursor: col-resize;
+  margin: 0 -4px;
+}
+
+.ref-layout.dock-top .ref-divider {
+  height: 28px;
+  width: 100%;
+  cursor: row-resize;
+  margin: -2px 0;
+}
+
+.ref-divider-pill {
+  display: block;
+  border-radius: 999px;
+  background: var(--border-strong);
+  transition: background-color 0.12s ease;
+}
+
+.ref-layout.dock-left .ref-divider-pill {
+  width: 4px;
+  height: 44px;
+}
+
+.ref-layout.dock-top .ref-divider-pill {
+  width: 48px;
+  height: 4px;
+}
+
+.ref-divider:hover .ref-divider-pill,
+.ref-divider:focus-visible .ref-divider-pill,
+.ref-layout.is-dragging .ref-divider-pill {
+  background: var(--accent);
+}
+
+.ref-main-slot {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* Single-Row Sticky Question Carousel Rail */
+.q-rail-mount {
+  position: sticky;
+  top: var(--header-h);
+  z-index: 30;
+  background: var(--bg);
+  padding: 4px 0;
+}
+
+.q-rail {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 4px 6px;
+  box-shadow: var(--shadow-sm);
+}
+
+.q-rail-arrow {
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.q-rail-arrow:hover:not(:disabled) {
+  background: var(--surface-2);
+}
+
+.q-rail-arrow:disabled {
+  opacity: 0.32;
+  cursor: not-allowed;
+}
+
+.q-rail-viewport {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 18%, #000 82%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 18%, #000 82%, transparent);
+}
+
+.q-rail-track {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+  padding: 2px 50%;
+}
+
+.q-rail-track::-webkit-scrollbar {
+  display: none;
+}
+
+.q-rail-item {
+  --d: 0;
+  position: relative;
+  flex-shrink: 0;
+  scroll-snap-align: center;
+  min-width: 62px;
+  min-height: 40px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1.5px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 0.88rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  opacity: calc(1 - var(--d) * 0.45);
+  transform: scale(calc(1 - var(--d) * 0.12));
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.q-rail-item.is-answered {
+  border-color: var(--success);
+  color: var(--success);
+  background: var(--success-soft);
+}
+
+.q-rail-item.is-active {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #ffffff;
+}
+
+.q-rail-item.q-rail-submit {
+  min-width: 112px;
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.q-rail-item.q-rail-submit.is-active {
+  background: var(--accent);
+  color: #ffffff;
+}
+
+.q-rail-dot {
+  display: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.q-rail-item.has-media .q-rail-dot {
+  display: inline-block;
+}
+
+/* Question panel slide animation */
+.q-panel-wrap {
+  scroll-margin-top: calc(var(--header-h) + 66px);
+  min-width: 0;
+}
+
+@keyframes slideFromRight {
+  from { opacity: 0.3; transform: translateX(18px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+@keyframes slideFromLeft {
+  from { opacity: 0.3; transform: translateX(-18px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+.q-panel-slide-next {
+  animation: slideFromRight 180ms ease-out;
+}
+
+.q-panel-slide-prev {
+  animation: slideFromLeft 180ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .q-rail-item {
+    transform: none !important;
+  }
+  .q-panel-slide-next, .q-panel-slide-prev {
+    animation: none !important;
+  }
+}
+
+/* Segmented 3-tab answer switcher (Soạn thảo | Bảng viết | Ảnh đính kèm) */
+.seg-tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.seg-tab-btn {
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.seg-tab-btn.active {
+  background: var(--surface);
+  color: var(--accent);
+  box-shadow: var(--shadow-sm);
+}

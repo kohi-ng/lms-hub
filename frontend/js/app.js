@@ -55,7 +55,7 @@ function renderShell(routeName) {
         </button>
       </nav>
     </header>
-    <main id="view-root" class="page-main ${isAttempt ? 'has-bottom-bar wide' : ''}"></main>
+    <main id="view-root" class="page-main ${isAttempt ? 'wide' : ''}"></main>
   `;
 
   root.querySelector('#theme-toggle-btn')?.addEventListener('click', () => {
