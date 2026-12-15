@@ -182,3 +182,16 @@ Nhánh phát triển: `feat/lms-v2` (tách từ commit gốc `854b9a4` trên `ma
   - Thử nghiệm thực tế trên `docker-compose.dev.yml` (`LMS_AUTO_SYNC_INTERVAL_SEC=2`, `LMS_AUTO_SYNC_DEBOUNCE_SEC=1`): thả `CHEM201_HoaPhanTich` vào `drive_data_dev/courses/` không gọi tay -> tự nạp sau vài giây (`sync_version=1`, `last_trigger="auto"`, `duration_ms=10`), `/api/subjects` trả về `CHEM201`, `/lms/api/sync/status` khớp.
   - Tài nguyên (`docker stats --no-stream lms-hub-dev`): RAM `38.85MiB / 768MiB (5.06%)`.
   - Đã dọn `lms-hub-dev`, xóa image `lms-hub:dev`, xóa `data-dev/` và `drive_data_dev/`, khởi động lại container production `lms-hub` (`GET /api/health` trả `200 OK`, `db_ok=true`, `drive_writable=true`).
+
+---
+
+## Vòng 2 (ui2): Thư viện quản lý được, Bảng viết A5, Thanh câu hỏi băng chuyền (2026-12-15)
+
+### Phase 0: Chuẩn bị
+- **Nhánh**: `feat/ui-board-library` tách từ `main` (`d896226`, đã gộp `feat/auto-sync`).
+- **Mốc `pytest -q` trước khi sửa**: `44 passed, 1 warning in 5.22s`.
+- **Công cụ kiểm chứng trên host**:
+  - `Node v22.24.0`: có sẵn -> dùng `node --test tests/js/` cho các module JS thuần (`model.js`, `store.js` conflict logic, `carousel.js`, `refpane.js`).
+  - Trình duyệt headless: `/usr/bin/google-chrome` (`159.0.8154.58`) đã có sẵn trên host -> ở Phase 5 cài `playwright` + `Pillow` vào venv tạm `/tmp/pw-venv` và chạy trực tiếp `executable_path="/usr/bin/google-chrome"` (không tải Chromium mới, dọn sạch sau Phase 5).
+- **Hạ tầng rclone**: đã hoàn tất trên host (`--allow-other`, `scope = drive`, `--poll-interval 15s`, `drive_writable: true`).
+- **Tài liệu đã lưu**: `docs/03-prompt-agy-tinh-chinh.md` (bản sao đặc tả), `docs/UI2_PLAN.md` (kế hoạch kiến trúc & sở hữu tệp). Đã clone chỉ-đọc `kohi-ng/lms-workspace-gas` vào `/tmp/gas-ref` để tham khảo `.pnote` / Writeboard (dọn sạch ở Phase 5).
