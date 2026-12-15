@@ -200,3 +200,40 @@ Thay thế nguyên tử bộ ảnh PNG bảng viết (`multipart/form-data`: `re
 ### Mở rộng v2.1 trên endpoint hiện có
 - `GET /api/attempts/{id}`: mỗi `answers[]` thêm `board: {rev, images_rev, pages, items_count, updated_at} | null`; mỗi `attachments[]` thêm `source` (`upload|board`) và `page_no`.
 - `POST /api/attempts/{id}/submit`: ghi `<qid>_board.pnote` vào `*_attachments/`, gói Markdown liệt kê PNG bảng viết kèm `(bảng viết, trang n)`, và trả thêm `"warnings": ["board_images_stale:<qid>"]` nếu bảng viết có nét nhưng `images_rev < rev`.
+
+---
+
+## Mở rộng v3.1 — Mục lục JSON tùy biến cho PDF, Docs và Bài giảng (`docs/TOC_SCHEMA.md`)
+
+Tệp `*.toc.json`, `toc.json`, `_toc.json` trong `courses/` được importer tự động ghép khớp vào tài liệu/bài giảng tương ứng và ẩn khỏi danh sách tài nguyên thường. Mọi thao tác ghi/xóa đều chạy qua khóa tuần tự hóa của `AutoSyncManager`.
+
+### 31. `GET /api/library/{id}/toc`
+Lấy mục lục JSON đã gắn với tài nguyên `#id`.
+- **200 OK**: `{ "resource_id", "rel_path", "title", "kind", "has_toc": true|false, "toc_items_count": N, "toc_rel_path": "...|null", "toc": {...}|null }`
+
+### 32. `PUT /api/library/{id}/toc`
+Nạp hoặc cập nhật mục lục JSON (chuẩn `schema_version: "1.0"`, tối đa 1 MB) cho tài nguyên `#id`, ghi nguyên tử tệp sidecar (`<filename>.toc.json` hoặc `lecture.toc.json`) cùng thư mục tài liệu.
+- Body: `{ "toc": {...} }` hoặc `{ "raw_json": "{...}" }`
+- **200 OK**: giống `GET /api/library/{id}/toc` với `has_toc: true`.
+
+### 33. `DELETE /api/library/{id}/toc`
+Gỡ mục lục JSON của tài nguyên `#id` (xóa tệp sidecar `*.toc.json` nếu là tệp riêng, không xóa tệp gộp `toc.json`).
+- **200 OK**: `{ "deleted": true, "resource_id", "removed_file": true|false }`
+
+### 34. `GET /api/lessons/{subject_id}/{code}/lecture/toc`
+Lấy mục lục JSON của bài giảng (`lecture.md`) thuộc bài học.
+- **200 OK**: `{ "lesson_key", "title", "has_toc": true|false, "toc_items_count": N, "toc_rel_path": "...|null", "toc": {...}|null }`
+
+### 35. `PUT /api/lessons/{subject_id}/{code}/lecture/toc`
+Nạp/cập nhật mục lục JSON cho bài giảng (`lecture.toc.json` trong thư mục bài học).
+- Body: `{ "toc": {...} }` hoặc `{ "raw_json": "{...}" }`
+- **200 OK**: giống `GET .../lecture/toc`.
+
+### 36. `DELETE /api/lessons/{subject_id}/{code}/lecture/toc`
+Gỡ mục lục JSON của bài giảng và xóa `lecture.toc.json` nếu là tệp sidecar riêng.
+- **200 OK**: `{ "deleted": true, "lesson_key", "removed_file": true|false }`
+
+### Mở rộng v3.1 trên endpoint hiện có
+- `GET /api/library` và `GET /api/subjects/{id}`: mỗi tài nguyên bổ sung `has_toc`, `toc_items_count`, `toc_rel_path`.
+- `GET /api/lessons/{subject_id}/{code}`: bổ sung `lecture_toc`, `lecture_toc_rel_path`; mỗi phần tử trong `resources[]` bổ sung `has_toc`, `toc_items_count`.
+- `POST /api/library/upload`: hỗ trợ tải kèm tệp `*.toc.json` / `toc.json` / `_toc.json` (<= 1 MB, hợp lệ theo chuẩn `1.0`), tự ghép khớp ngay vào tài liệu trong phạm vi và trả thêm `tocs_saved`, `tocs_linked`.

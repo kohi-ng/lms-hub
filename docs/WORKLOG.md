@@ -325,3 +325,26 @@ Nhánh phát triển: `feat/lms-v2` (tách từ commit gốc `854b9a4` trên `ma
   - `node --test tests/js/*.test.mjs`: `66 passed, 0 failed in 1652.26ms`.
   - `node --check`, vệ sinh (`HYGIENE_OK`, 0 emoji, 0 CDN) và đường dẫn bảo vệ (`PROTECTED_PATHS_CLEAN`): đạt.
   - Playwright headless trên server cô lập cổng `8209` (3 viewport `1280x800`, `820x1180`, `375x812`): đạt toàn bộ 5 kịch bản (0 console error, 0 failed request, 0 tràn ngang), đã rà soát trực quan 6 ảnh chụp và dọn sạch `/tmp/ui3-polish-e2e`, `/tmp/pw-venv`. Container production `lms-hub` trên `8201` hoạt động liên tục không gián đoạn.
+
+---
+
+## Tính năng Mục lục JSON tùy biến cho PDF, Docs và Bài giảng (`feat/custom-json-toc`, 2026-12-15)
+
+- **Nhánh**: `feat/custom-json-toc` tách từ `main` (`b923970`).
+- **Backend & Lưu trữ**:
+  - `backend/migrations/003_document_tocs.sql`: bổ sung 4 cột nullable (`resources.toc_json`, `resources.toc_rel_path`, `lessons.lecture_toc_json`, `lessons.lecture_toc_rel_path`).
+  - `backend/toc.py`: đặc tả & xác thực chuẩn JSON `schema_version: "1.0"` (cây tối đa 5 cấp / 500 mục, `page_offset` cho PDF, `anchor`/`heading`/`match`/`line` cho Markdown/TXT/Bài giảng, hỗ trợ cả sidecar 1-1 lẫn manifest gộp `documents`), ghép khớp tự động theo ưu tiên: trường `target` -> `<ten-tep>.toc.json` -> `<stem>.toc.json` -> `toc.json`/`_toc.json`.
+  - `backend/importer.py`: ẩn `*.toc.json`/`toc.json`/`_toc.json` khỏi danh sách tài nguyên thường, tự ghép khớp cho cả 3 tầng thư viện và `lecture.md`, giữ tương thích hoàn toàn với `watcher.py` Auto-Sync; lỗi cú pháp JSON chỉ ghi cảnh báo `sync_logs` không làm hỏng lần nạp môn học.
+  - `backend/library.py`, `backend/service.py`, `backend/schemas.py`, `backend/main.py`: bổ sung 6 endpoint CRUD (`/api/library/{id}/toc` và `/api/lessons/{subject_id}/{code}/lecture/toc`) chạy qua khóa `AutoSyncManager.run_library_mutation`, hỗ trợ tải kèm `*.toc.json` ở `POST /api/library/upload` (vẫn từ chối `.json` thường), giữ nguyên chống rò rỉ đáp án và di chuyển/khôi phục sidecar cùng thùng rác.
+- **Frontend**:
+  - `frontend/js/components/doc-toc.js`: bổ sung `normalizeCustomToc`, `filterTocItems`, `resolveMarkdownTarget`, `buildPdfPageUrl`, `parseTocJsonText`, `TOC_TEMPLATES`.
+  - `frontend/js/components/toc-modal.js`: hộp thoại chọn tệp `.toc.json`, dán/chỉnh sửa JSON kiểm tra trực tiếp, chèn/tải mẫu chuẩn PDF & Bài giảng.
+  - `frontend/js/components/docviewer.js`, `frontend/css/docs.css`: nâng cấp `mountDocViewer` (Markdown, `.txt` đánh số dòng, Bài giảng — hỗ trợ cây thu gọn/lọc nhanh, nhảy theo heading/match/line có nhấp nháy nổi bật) và bổ sung `mountPdfViewer` (mục lục JSON, nhảy trang PDF tin cậy qua iframe mới + ô nhập số trang nhanh + đồng bộ `Mở tab mới`).
+  - Gắn đồng bộ vào `frontend/js/components/refpane.js`, `frontend/js/views/lesson.js` (nâng cấp tab `Bài giảng`), `frontend/js/views/subject.js` (`openResourcePreviewModal`), `frontend/js/views/library.js` (huy hiệu `Mục lục (n)` & nút `Mục lục JSON`), `frontend/js/api.js`, `frontend/js/state.js` (an toàn khi import trong Node).
+- **Tài liệu**: tạo `docs/TOC_SCHEMA.md` (chuẩn JSON, quy ước đặt tên & câu lệnh mẫu cho Gemini), cập nhật `docs/API.md` và `docs/ARCHITECTURE.md`.
+- **Kết quả kiểm chứng**:
+  - `.venv/bin/pytest -q`: `54 passed, 1 warning in 6.97s` (gồm 50 test cũ + 4 nhóm test mới trong `tests/test_toc.py`).
+  - `node --test tests/js/*.test.mjs`: `69 passed, 0 failed in 1612.30ms`.
+  - Thử migration `003_document_tocs` trên bản sao cô lập `data/lms.db`: `['001_init', '002_library_boards'] -> ['001_init', '002_library_boards', '003_document_tocs']`, giữ nguyên 100% số dòng (`subjects: 5, lessons: 1, resources: 2, attempts: 2, answers: 4`), `PRAGMA foreign_key_check = []`.
+  - Kiểm tra cú pháp, vệ sinh & ranh giới: `NODE_CHECK_OK`, `HYGIENE_OK` (0 emoji, 0 CDN), `PROTECTED_PATHS_CLEAN`.
+  - Playwright headless trên cổng cô lập `8209` (`1280x800` & `375x812`): đạt đủ kịch bản Bài giảng JSON TOC + nhảy `match`, PDF 5 trang + `page_offset: 1` nhảy đúng `?p=4#page=4` & `?p=3#page=3`, ẩn `.toc.json` khỏi danh sách, huy hiệu `Mục lục (4)` & hộp thoại nạp JSON trên Thư viện (0 console error, 0 tràn ngang). Đã dọn sạch `/tmp/toc-e2e` và `/tmp/pw-venv`; container production `lms-hub` trên `8201` vẫn chạy `healthy`.

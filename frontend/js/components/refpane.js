@@ -3,7 +3,8 @@
 import { api, resolveRelUrl } from '../api.js';
 import { icon } from '../icons.js';
 import { escapeHtml, renderSafeMarkdown } from '../md.js';
-import { mountDocViewer } from './docviewer.js';
+import { mountDocViewer, mountPdfViewer } from './docviewer.js';
+import { openTocModal } from './toc-modal.js';
 
 export const SNAP_POINTS = [
   { id: 'collapsed', pct: 0, label: 'Thu gọn' },
@@ -132,6 +133,7 @@ export function createRefPane(
   let lastOpenSnap = state.snap === 'collapsed' ? 'third' : state.snap;
   const scrollPositions = new Map();
   const markdownCache = new Map();
+  const tocCache = new Map();
   const tabsSessionKey = `lms_refdocs_${lesson.lesson_key || ''}`;
   let savedSession = { ids: [], active: '' };
   try { savedSession = { ...savedSession, ...JSON.parse(window.sessionStorage.getItem(tabsSessionKey) || '{}') }; }
@@ -248,41 +250,151 @@ export function createRefPane(
     if (state.tab) scrollPositions.set(state.tab, bodyEl.scrollTop);
   }
 
-  function mountMarkdown(title, markdown, url = '') {
+  function mountMarkdown(title, markdown, url = '', { customToc = null, onManageToc = null } = {}) {
     bodyEl.innerHTML = '<div class="ref-doc-viewer-mount"></div>';
     activeDocViewer = mountDocViewer(bodyEl.querySelector('.ref-doc-viewer-mount'), {
       markdown,
       title,
       url,
       scrollContainer: bodyEl,
+      customToc,
+      onManageToc,
     });
+  }
+
+  function mountPlainText(title, plainText, url = '', { customToc = null, onManageToc = null } = {}) {
+    bodyEl.innerHTML = '<div class="ref-doc-viewer-mount"></div>';
+    activeDocViewer = mountDocViewer(bodyEl.querySelector('.ref-doc-viewer-mount'), {
+      plainText,
+      title,
+      url,
+      scrollContainer: bodyEl,
+      customToc,
+      onManageToc,
+    });
+  }
+
+  async function fetchResourceTocCached(resource) {
+    const key = String(resource.id);
+    if (tocCache.has(key)) return tocCache.get(key);
+    if (!resource.has_toc) return null;
+    try {
+      const resp = await api.getResourceToc(resource.id);
+      const toc = resp?.toc || null;
+      tocCache.set(key, toc);
+      return toc;
+    } catch (_err) {
+      return null;
+    }
+  }
+
+  function makeResourceTocManager(resource) {
+    return (applyToViewer) => {
+      const key = String(resource.id);
+      const currentToc = tocCache.get(key) || null;
+      const sidecarHint = resource.rel_path.toLowerCase().endsWith('/lecture.md')
+        ? resource.rel_path.replace(/lecture\.md$/i, 'lecture.toc.json')
+        : `${resource.rel_path}.toc.json`;
+      openTocModal({
+        targetKind: resource.kind,
+        targetTitle: resource.title,
+        sidecarHint,
+        initialToc: currentToc,
+        onSave: async (payload) => {
+          const saved = await api.putResourceToc(resource.id, payload);
+          tocCache.set(key, saved.toc || null);
+          resource.has_toc = true;
+          resource.toc_items_count = saved.toc_items_count || 0;
+          applyToViewer?.(saved.toc || null);
+          return saved;
+        },
+        onDelete: currentToc
+          ? async () => {
+              await api.deleteResourceToc(resource.id);
+              tocCache.set(key, null);
+              resource.has_toc = false;
+              resource.toc_items_count = 0;
+              applyToViewer?.(null);
+            }
+          : null,
+      });
+    };
+  }
+
+  function makeLectureTocManager() {
+    return (applyToViewer) => {
+      const sidecarHint = lesson.lecture_toc_rel_path || 'lecture.toc.json';
+      openTocModal({
+        targetKind: 'lecture',
+        targetTitle: `Bài giảng · ${lesson.title || lesson.code}`,
+        sidecarHint,
+        initialToc: lesson.lecture_toc || null,
+        onSave: async (payload) => {
+          const saved = await api.putLectureToc(lesson.subject_id, lesson.code, payload);
+          lesson.lecture_toc = saved.toc || null;
+          lesson.lecture_toc_rel_path = saved.toc_rel_path || null;
+          applyToViewer?.(lesson.lecture_toc);
+          return saved;
+        },
+        onDelete: lesson.lecture_toc
+          ? async () => {
+              await api.deleteLectureToc(lesson.subject_id, lesson.code);
+              lesson.lecture_toc = null;
+              lesson.lecture_toc_rel_path = null;
+              applyToViewer?.(null);
+            }
+          : null,
+      });
+    };
   }
 
   async function renderResource(resource, token) {
     const url = resolveRelUrl(resource.url);
-    if (resource.kind === 'markdown') {
+    const isTxt = String(resource.rel_path || '').toLowerCase().endsWith('.txt');
+
+    if (resource.kind === 'markdown' || isTxt) {
       bodyEl.innerHTML = '<div class="small muted">Đang tải tài liệu...</div>';
       try {
-        let text = markdownCache.get(String(resource.id));
-        if (text === undefined) {
-          text = await api.fetchTextFile(resource.url);
-          markdownCache.set(String(resource.id), text);
-        }
+        const [text, customToc] = await Promise.all([
+          markdownCache.has(String(resource.id))
+            ? Promise.resolve(markdownCache.get(String(resource.id)))
+            : api.fetchTextFile(resource.url).then((t) => {
+                markdownCache.set(String(resource.id), t);
+                return t;
+              }),
+          fetchResourceTocCached(resource),
+        ]);
         if (token !== renderToken || destroyed) return;
-        mountMarkdown(resource.title, text, resource.url);
+        const onManageToc = makeResourceTocManager(resource);
+        if (isTxt) mountPlainText(resource.title, text, resource.url, { customToc, onManageToc });
+        else mountMarkdown(resource.title, text, resource.url, { customToc, onManageToc });
       } catch (err) {
         if (token === renderToken) bodyEl.innerHTML = `<div class="alert alert-err small">${escapeHtml(err.message)}</div>`;
       }
       return;
     }
+
+    if (resource.kind === 'pdf') {
+      bodyEl.innerHTML = '<div class="small muted">Đang tải tài liệu PDF...</div>';
+      const customToc = await fetchResourceTocCached(resource);
+      if (token !== renderToken || destroyed) return;
+      bodyEl.innerHTML = '<div class="ref-doc-viewer-mount"></div>';
+      activeDocViewer = mountPdfViewer(bodyEl.querySelector('.ref-doc-viewer-mount'), {
+        url: resource.url,
+        title: resource.title,
+        customToc,
+        height: '66dvh',
+        onManageToc: makeResourceTocManager(resource),
+      });
+      return;
+    }
+
     bodyEl.innerHTML = `
       <div class="stack-sm ref-resource-view">
         <div class="row-between"><strong>${escapeHtml(resource.title)}</strong><a class="btn btn-sm" href="${escapeHtml(url)}" target="_blank" rel="noopener">${icon('external')} Mở tab mới</a></div>
         ${resource.kind === 'image'
           ? `<a href="${escapeHtml(url)}" target="_blank" rel="noopener"><img src="${escapeHtml(url)}" alt="${escapeHtml(resource.title)}" /></a>`
-          : resource.kind === 'pdf'
-            ? `<object data="${escapeHtml(url)}" type="application/pdf" class="ref-resource-pdf"><a class="btn btn-sm btn-primary" href="${escapeHtml(url)}" target="_blank" rel="noopener">Mở PDF</a></object>`
-            : `<a class="btn btn-sm btn-primary" href="${escapeHtml(url)}" target="_blank" rel="noopener">${icon('download')} Tải tệp</a>`}
+          : `<a class="btn btn-sm btn-primary" href="${escapeHtml(url)}" target="_blank" rel="noopener">${icon('download')} Tải tệp</a>`}
       </div>`;
   }
 
@@ -296,8 +408,14 @@ export function createRefPane(
       return;
     }
     if (state.tab === 'lecture') {
-      if (lesson.lecture_md) mountMarkdown('Bài giảng', lesson.lecture_md);
-      else bodyEl.innerHTML = '<div class="small muted">Bài này chưa có tệp <code>lecture.md</code>.</div>';
+      if (lesson.lecture_md) {
+        mountMarkdown('Bài giảng', lesson.lecture_md, '', {
+          customToc: lesson.lecture_toc || null,
+          onManageToc: lesson.subject_id && lesson.code ? makeLectureTocManager() : null,
+        });
+      } else {
+        bodyEl.innerHTML = '<div class="small muted">Bài này chưa có tệp <code>lecture.md</code>.</div>';
+      }
       return;
     }
     if (state.tab.startsWith('resource:')) {
@@ -324,7 +442,7 @@ export function createRefPane(
     ].filter((group) => group.items.length > 0);
     bodyEl.innerHTML = `<div class="stack-sm">${groups.map((group) => `
       <div class="ref-group"><div class="ref-group-title">${escapeHtml(group.label)} (${group.items.length})</div>
-        ${group.items.map((r) => `<button class="ref-file-row" data-res-id="${escapeHtml(r.id)}" type="button">${icon(r.kind === 'image' ? 'image' : 'file')}<span class="ref-file-name">${escapeHtml(r.title)}</span><span class="chip">${escapeHtml(r.kind)}</span></button>`).join('')}
+        ${group.items.map((r) => `<button class="ref-file-row" data-res-id="${escapeHtml(r.id)}" type="button">${icon(r.kind === 'image' ? 'image' : 'file')}<span class="ref-file-name">${escapeHtml(r.title)}</span>${r.has_toc ? '<span class="chip chip-accent">Mục lục</span>' : ''}<span class="chip">${escapeHtml(r.kind)}</span></button>`).join('')}
       </div>`).join('')}</div>`;
     bodyEl.querySelectorAll('.ref-file-row').forEach((btn) => btn.addEventListener('click', () => {
       const resource = list.find((item) => String(item.id) === btn.dataset.resId);

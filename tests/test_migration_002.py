@@ -61,9 +61,9 @@ def test_migration_002_upgrades_001_db_without_data_loss(tmp_path: Path) -> None
     conn.commit()
     conn.close()
 
-    # Run migration 002
+    # Run migration 002 (and any subsequent migrations)
     applied1 = init_db(db_path)
-    assert applied1 == ["002_library_boards"]
+    assert "002_library_boards" in applied1
 
     # Idempotent 2nd run
     applied2 = init_db(db_path)

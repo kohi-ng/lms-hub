@@ -40,6 +40,8 @@ class StudentResource(BaseModel):
     rel_path: str
     url: str
     is_default: bool = False
+    has_toc: bool = False
+    toc_items_count: int = 0
 
 
 class LessonProgressSummary(BaseModel):
@@ -74,6 +76,8 @@ class StudentLessonResponse(BaseModel):
     summary: str = ""
     sort_order: int = 0
     lecture_md: str | None = None
+    lecture_toc: dict[str, Any] | None = None
+    lecture_toc_rel_path: str | None = None
     resources: list[StudentResource] = Field(default_factory=list)
     questions: list[StudentQuestion] = Field(default_factory=list)
     progress: LessonProgressSummary
@@ -129,6 +133,11 @@ class PatchLibraryRequest(BaseModel):
 class PutBoardRequest(BaseModel):
     base_rev: int = Field(..., ge=0)
     doc: dict[str, Any]
+
+
+class PutTocRequest(BaseModel):
+    toc: dict[str, Any] | None = None
+    raw_json: str | None = None
 
 
 class GenericPayload(BaseModel):

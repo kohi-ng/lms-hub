@@ -134,5 +134,16 @@ export const api = {
   patchLibrary: (id, payload) => request('PATCH', `api/library/${encodeURIComponent(id)}`, { body: payload }),
   deleteLibrary: (id) => request('DELETE', `api/library/${encodeURIComponent(id)}`),
   restoreLibrary: (id) => request('POST', `api/library/${encodeURIComponent(id)}/restore`),
+  getResourceToc: (id) => request('GET', `api/library/${encodeURIComponent(id)}/toc`),
+  putResourceToc: (id, payload) => request('PUT', `api/library/${encodeURIComponent(id)}/toc`, { body: payload }),
+  deleteResourceToc: (id) => request('DELETE', `api/library/${encodeURIComponent(id)}/toc`),
+  getLectureToc: (subjectId, code) =>
+    request('GET', `api/lessons/${encodeURIComponent(subjectId)}/${encodeURIComponent(code)}/lecture/toc`),
+  putLectureToc: (subjectId, code, payload) =>
+    request('PUT', `api/lessons/${encodeURIComponent(subjectId)}/${encodeURIComponent(code)}/lecture/toc`, {
+      body: payload,
+    }),
+  deleteLectureToc: (subjectId, code) =>
+    request('DELETE', `api/lessons/${encodeURIComponent(subjectId)}/${encodeURIComponent(code)}/lecture/toc`),
   fetchTextFile: (relUrl) => request('GET', relUrl),
 };

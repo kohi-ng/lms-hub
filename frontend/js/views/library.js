@@ -1,4 +1,5 @@
 import { api, resolveRelUrl } from '../api.js';
+import { openTocModal } from '../components/toc-modal.js';
 import { icon } from '../icons.js';
 import { escapeHtml, renderSafeMarkdown } from '../md.js';
 import { formatDateTime, showToast } from '../state.js';
@@ -151,7 +152,7 @@ export async function openLibraryUploadModal({
       modalTab === 'upload'
         ? `
           <div class="stack-sm">
-            <label class="small muted" for="lib-upload-files">Chọn một hoặc nhiều tệp (.md, .txt, .pdf, .png, .jpg, .webp, .csv, .json)</label>
+            <label class="small muted" for="lib-upload-files">Chọn một hoặc nhiều tệp (.md, .txt, .pdf, .png, .jpg, .webp, .gif, *.toc.json, toc.json)</label>
             <input id="lib-upload-files" class="input" type="file" multiple />
             <label class="small muted" for="lib-upload-title">Tên hiển thị tùy chọn (áp dụng khi tải 1 tệp)</label>
             <input id="lib-upload-title" class="input" type="text" placeholder="Để trống sẽ dùng tên tệp gốc..." />
@@ -307,8 +308,14 @@ export async function openLibraryUploadModal({
 
         try {
           const res = await api.uploadLibrary(form);
-          okCount += (res.resources || []).length || 1;
-          if (stEl) stEl.textContent = 'Thành công';
+          okCount += (res.items || res.resources || []).length + (res.tocs_saved || 0) || 1;
+          if (stEl) {
+            stEl.textContent = res.tocs_saved
+              ? res.tocs_linked
+                ? `Đã gắn mục lục (${res.tocs_linked})`
+                : 'Đã lưu mục lục'
+              : 'Thành công';
+          }
           if (barEl) {
             barEl.style.width = '100%';
             barEl.style.background = 'var(--success)';
@@ -602,6 +609,15 @@ export async function renderLibrary(container, _params, query) {
         ? `<button type="button" data-act="toggle-default" data-id="${item.id}">${icon('star')} ${item.is_default ? 'Bỏ mặc định' : 'Đặt mặc định'}</button>`
         : '';
 
+    const isTxt = String(item.rel_path || '').toLowerCase().endsWith('.txt');
+    const supportsToc = item.kind === 'pdf' || item.kind === 'markdown' || isTxt;
+    const tocBtnDesktop = supportsToc
+      ? `<button class="btn btn-sm btn-ghost" type="button" data-act="toc" data-id="${item.id}" title="${item.has_toc ? 'Xem / sửa mục lục JSON' : 'Nạp mục lục JSON'}">${icon('list')}</button>`
+      : '';
+    const tocBtnMobile = supportsToc
+      ? `<button type="button" data-act="toc" data-id="${item.id}">${icon('list')} ${item.has_toc ? 'Sửa mục lục JSON' : 'Nạp mục lục JSON'}</button>`
+      : '';
+
     return `
       <div class="lib-item-row" data-res-id="${item.id}">
         <div class="lib-item-main">
@@ -610,6 +626,7 @@ export async function renderLibrary(container, _params, query) {
             <div class="lib-item-title-row">
               <span class="lib-item-title">${escapeHtml(item.title)}</span>
               <span class="chip">${escapeHtml(item.kind.toUpperCase())}</span>
+              ${item.has_toc ? `<span class="chip chip-accent">Mục lục${item.toc_items_count ? ` (${item.toc_items_count})` : ''}</span>` : ''}
               ${item.is_default ? '<span class="chip chip-accent">Mặc định</span>' : ''}
               ${originChip(item.origin)}
             </div>
@@ -619,6 +636,7 @@ export async function renderLibrary(container, _params, query) {
         <div class="lib-item-actions">
           <div class="lib-actions-desktop">
             <button class="btn btn-sm" type="button" data-act="preview" data-id="${item.id}">${icon('file')} Xem</button>
+            ${tocBtnDesktop}
             <a class="btn btn-sm btn-ghost" href="${escapeHtml(fileUrl)}" target="_blank" rel="noopener" title="Mở tab mới">${icon('external')}</a>
             <a class="btn btn-sm btn-ghost" href="${escapeHtml(fileUrl)}" download title="Tải xuống">${icon('download')}</a>
             <button class="btn btn-sm btn-ghost" type="button" data-act="rename" data-id="${item.id}" title="Đổi tên hiển thị">${icon('edit')}</button>
@@ -629,6 +647,7 @@ export async function renderLibrary(container, _params, query) {
             <button class="btn btn-sm" type="button" data-act="preview" data-id="${item.id}">Xem</button>
             <button class="btn btn-sm btn-ghost" type="button" data-act="menu-toggle" data-id="${item.id}" aria-label="Thêm thao tác">${icon('more')}</button>
             <div class="lib-mobile-menu" data-menu-id="${item.id}" hidden>
+              ${tocBtnMobile}
               <a href="${escapeHtml(fileUrl)}" target="_blank" rel="noopener">${icon('external')} Mở tab mới</a>
               <a href="${escapeHtml(fileUrl)}" download>${icon('download')} Tải xuống</a>
               <button type="button" data-act="rename" data-id="${item.id}">${icon('edit')} Đổi tên hiển thị</button>
@@ -894,7 +913,37 @@ export async function renderLibrary(container, _params, query) {
     if (!item) return;
 
     if (act === 'preview') {
-      openResourcePreviewModal(item);
+      openResourcePreviewModal(item, { onTocUpdated: () => fetchResources() });
+    } else if (act === 'toc') {
+      let currentToc = null;
+      if (item.has_toc) {
+        try {
+          const resp = await api.getResourceToc(item.id);
+          currentToc = resp?.toc || null;
+        } catch (_err) {
+          currentToc = null;
+        }
+      }
+      const sidecarHint = item.rel_path.toLowerCase().endsWith('/lecture.md')
+        ? item.rel_path.replace(/lecture\.md$/i, 'lecture.toc.json')
+        : `${item.rel_path}.toc.json`;
+      openTocModal({
+        targetKind: item.kind,
+        targetTitle: item.title,
+        sidecarHint,
+        initialToc: currentToc,
+        onSave: async (payload) => {
+          const saved = await api.putResourceToc(item.id, payload);
+          await fetchResources();
+          return saved;
+        },
+        onDelete: currentToc
+          ? async () => {
+              await api.deleteResourceToc(item.id);
+              await fetchResources();
+            }
+          : null,
+      });
     } else if (act === 'rename') {
       openRenameModal(item);
     } else if (act === 'toggle-default') {
