@@ -28,12 +28,17 @@ export function computeItemDistance(itemCenter, viewportCenter, stepWidth = 76) 
  * Mount the carousel rail once inside `mountEl`.
  * Items = [{ id, label, isSubmit?, answered?, hasMedia? }, ...].
  */
-export function createQuestionCarousel(mountEl, { items, initialIndex = 0, onSelect }) {
+export function createQuestionCarousel(mountEl, { items, initialIndex = 0, onSelect, overviewButton = null }) {
   let activeIndex = Math.max(0, Math.min(initialIndex, items.length - 1));
   let isProgrammatic = false;
+  let lastUserRailInteraction = 0;
   let progTimer = null;
   let settleTimer = null;
   let rafId = null;
+
+  const overviewHtml = overviewButton
+    ? `<span class="q-rail-sep" aria-hidden="true"></span><button class="q-rail-arrow q-rail-overview" id="rail-overview-btn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-label="Xem tất cả câu hỏi" title="${escapeHtml(overviewButton.title || 'Tất cả câu hỏi (Alt+Q)')}">${icon('windowGrid')}</button>`
+    : '';
 
   mountEl.innerHTML = `
     <div class="q-rail">
@@ -42,11 +47,14 @@ export function createQuestionCarousel(mountEl, { items, initialIndex = 0, onSel
         <div class="q-rail-track" id="rail-track" role="tablist" aria-label="Điều hướng câu hỏi"></div>
       </div>
       <button class="q-rail-arrow" id="rail-next-btn" type="button" aria-label="Câu sau">${icon('chevronRight')}</button>
+      ${overviewHtml}
     </div>
   `;
 
+  const railEl = mountEl.querySelector('.q-rail');
   const prevBtn = mountEl.querySelector('#rail-prev-btn');
   const nextBtn = mountEl.querySelector('#rail-next-btn');
+  const overviewBtn = mountEl.querySelector('#rail-overview-btn');
   const track = mountEl.querySelector('#rail-track');
 
   // Build item buttons ONCE
@@ -129,6 +137,7 @@ export function createQuestionCarousel(mountEl, { items, initialIndex = 0, onSel
   function goTo(idx, emit = true) {
     const clamped = Math.max(0, Math.min(idx, items.length - 1));
     const prev = activeIndex;
+    lastUserRailInteraction = 0;
     activeIndex = clamped;
     applyActiveClasses(activeIndex);
     scrollCenterTo(activeIndex, true);
@@ -140,6 +149,14 @@ export function createQuestionCarousel(mountEl, { items, initialIndex = 0, onSel
 
   function onScrollSettled() {
     if (isProgrammatic) return;
+    if (track.scrollWidth <= track.clientWidth + 4) {
+      scheduleDistanceUpdate();
+      return;
+    }
+    if (Date.now() - lastUserRailInteraction > 1500) {
+      scheduleDistanceUpdate();
+      return;
+    }
     const centered = getCenteredIndex();
     if (centered !== activeIndex) {
       const prev = activeIndex;
@@ -169,8 +186,8 @@ export function createQuestionCarousel(mountEl, { items, initialIndex = 0, onSel
   function handleKeyDown(e) {
     const tag = (e.target?.tagName || '').toLowerCase();
     if (tag === 'textarea' || tag === 'input' || tag === 'select' || e.target?.isContentEditable) return;
-    // Ignore when fullscreen board overlay is open
-    if (document.querySelector('.wb-overlay')) return;
+    // Ignore when fullscreen board overlay, modal, or ui3 popover is open
+    if (document.querySelector('.wb-overlay, .modal-backdrop, .ui3-popover-open')) return;
     if (e.key === 'ArrowLeft') {
       e.preventDefault();
       if (activeIndex > 0) goTo(activeIndex - 1, true);
@@ -186,7 +203,19 @@ export function createQuestionCarousel(mountEl, { items, initialIndex = 0, onSel
   nextBtn.addEventListener('click', () => {
     if (activeIndex < items.length - 1) goTo(activeIndex + 1, true);
   });
+  if (overviewBtn && typeof overviewButton?.onClick === 'function') {
+    overviewBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      overviewButton.onClick();
+    });
+  }
 
+  function markUserRailInteraction() {
+    lastUserRailInteraction = Date.now();
+  }
+  track.addEventListener('pointerdown', markUserRailInteraction, { passive: true });
+  track.addEventListener('touchstart', markUserRailInteraction, { passive: true });
+  track.addEventListener('wheel', markUserRailInteraction, { passive: true });
   track.addEventListener('scroll', handleScroll, { passive: true });
   if ('onscrollend' in window) {
     track.addEventListener('scrollend', handleScrollEnd, { passive: true });
@@ -214,11 +243,17 @@ export function createQuestionCarousel(mountEl, { items, initialIndex = 0, onSel
   return {
     goTo,
     getIndex: () => activeIndex,
+    getOverviewButton: () => overviewBtn,
+    getRailEl: () => railEl,
+    focusActiveItem: () => btnEls[activeIndex]?.focus?.(),
     syncStates,
     destroy() {
       if (progTimer) window.clearTimeout(progTimer);
       if (settleTimer) window.clearTimeout(settleTimer);
       if (rafId !== null) window.cancelAnimationFrame(rafId);
+      track.removeEventListener('pointerdown', markUserRailInteraction);
+      track.removeEventListener('touchstart', markUserRailInteraction);
+      track.removeEventListener('wheel', markUserRailInteraction);
       track.removeEventListener('scroll', handleScroll);
       if ('onscrollend' in window) track.removeEventListener('scrollend', handleScrollEnd);
       window.removeEventListener('resize', scheduleDistanceUpdate);

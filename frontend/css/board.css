@@ -182,6 +182,7 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  padding-bottom: 54px;
 }
 
 .wb-stage-host {
@@ -246,6 +247,24 @@
   background: rgba(15, 23, 42, 0.45);
 }
 
+.wb-header-pages {
+  display: none;
+  align-items: center;
+  gap: 4px;
+}
+
+.wb-header-pages .btn {
+  min-width: 40px;
+  min-height: 40px;
+  padding-inline: 8px;
+}
+
+.wb-header-page-count {
+  min-width: 44px;
+  text-align: center;
+  white-space: nowrap;
+}
+
 .wb-dot {
   width: 8px;
   height: 8px;
@@ -269,7 +288,10 @@
   width: 100%;
   background: var(--surface);
   border-top: 1px solid var(--border);
-  position: relative;
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
   overflow: hidden;
 }
 
@@ -317,6 +339,16 @@
   scroll-snap-type: x proximity;
   scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
+}
+
+.wb-dock-grip,
+.wb-dock-current {
+  display: none;
+}
+
+.wb-footer.is-pen-down {
+  pointer-events: none;
+  opacity: 0.35;
 }
 
 .wb-toolbar-track::-webkit-scrollbar {
@@ -535,6 +567,14 @@
     font-size: 0.75rem;
     min-height: 32px;
   }
+  .wb-header .wb-zen-btn {
+    min-width: 40px;
+    min-height: 40px;
+    padding: 0 6px;
+  }
+  .wb-header .wb-zen-btn span {
+    display: none;
+  }
   .wb-header-page {
     font-size: 0.74rem;
   }
@@ -548,5 +588,198 @@
   .wb-tab-preview {
     width: 112px;
     min-height: 152px;
+  }
+}
+
+@media (min-width: 700px) {
+  .wb-main-pane {
+    padding: 0 0 0 0;
+  }
+
+  .wb-main-pane.wb-dock-left { padding-left: 72px; }
+  .wb-main-pane.wb-dock-right { padding-right: 72px; }
+  .wb-main-pane.wb-dock-top { padding-top: 72px; }
+  .wb-main-pane.wb-dock-bottom { padding-bottom: 72px; }
+
+  .wb-header-pages { display: flex; }
+  .wb-header-pages .btn { min-height: 40px; }
+  .wb-footer.is-floating {
+    z-index: 12;
+    display: block;
+    width: 64px;
+    height: min(72dvh, 620px);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow);
+    overflow: hidden;
+    top: var(--wb-dock-offset, 50%);
+    bottom: auto;
+    left: auto;
+    right: 8px;
+    transform: translateY(-50%);
+  }
+
+  .wb-footer.is-floating.wb-dock-left {
+    left: 8px;
+    right: auto;
+  }
+
+  .wb-footer.is-floating.wb-dock-top,
+  .wb-footer.is-floating.wb-dock-bottom {
+    display: flex;
+    align-items: center;
+    width: min(760px, calc(100% - 24px));
+    height: 64px;
+    left: var(--wb-dock-offset, 50%);
+    right: auto;
+    transform: translateX(-50%);
+  }
+
+  .wb-footer.is-floating.wb-dock-top {
+    top: 8px;
+  }
+
+  .wb-footer.is-floating.wb-dock-bottom {
+    top: auto;
+    bottom: 8px;
+  }
+
+  .wb-dock-grip {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 36px;
+    border: 0;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--text-muted);
+    cursor: grab;
+    touch-action: none;
+  }
+
+  .wb-dock-grip:active { cursor: grabbing; }
+  .wb-dock-grip .icon { width: 20px; height: 20px; }
+  .wb-footer.is-floating.wb-dock-left .wb-dock-grip .icon,
+  .wb-footer.is-floating.wb-dock-right .wb-dock-grip .icon { transform: rotate(90deg); }
+
+  .wb-footer.is-floating .wb-toolbar-track {
+    position: absolute;
+    inset: 36px 0 0;
+    height: auto;
+    padding: 4px 2px;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 3px;
+    overflow-x: hidden;
+    overflow-y: auto;
+    scroll-snap-type: y proximity;
+  }
+
+  .wb-footer.is-floating .wb-tb-group,
+  .wb-footer.is-floating .wb-tb-colors {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 2px;
+  }
+
+  .wb-footer.is-floating .wb-tb-sep {
+    width: 28px;
+    height: 1px;
+    align-self: center;
+    margin: 1px 0;
+  }
+
+  .wb-footer.is-floating .wb-tb-btn {
+    width: 100%;
+    min-width: 40px;
+    height: 40px;
+    min-height: 40px;
+    padding: 0 3px;
+  }
+
+  .wb-footer.is-floating .wb-swatch {
+    align-self: center;
+    width: 40px;
+    height: 40px;
+  }
+
+  .wb-footer.is-floating .wb-width-stepper { width: 100%; height: 36px; }
+  .wb-footer.is-floating .wb-step-btn { width: 18px; padding: 0; }
+  .wb-footer.is-floating .wb-step-val { min-width: 16px; }
+
+  .wb-footer.is-floating.wb-dock-top .wb-dock-grip,
+  .wb-footer.is-floating.wb-dock-bottom .wb-dock-grip {
+    width: 36px;
+    height: 100%;
+    flex: 0 0 36px;
+    border-right: 1px solid var(--border);
+    border-bottom: 0;
+  }
+
+  .wb-footer.is-floating.wb-dock-top .wb-toolbar-track,
+  .wb-footer.is-floating.wb-dock-bottom .wb-toolbar-track {
+    position: static;
+    height: 100%;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    padding: 0 6px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scroll-snap-type: x proximity;
+  }
+
+  .wb-footer.is-floating.wb-dock-top .wb-tb-group,
+  .wb-footer.is-floating.wb-dock-bottom .wb-tb-group,
+  .wb-footer.is-floating.wb-dock-top .wb-tb-colors,
+  .wb-footer.is-floating.wb-dock-bottom .wb-tb-colors {
+    flex-direction: row;
+    align-items: center;
+  }
+
+  .wb-footer.is-floating.wb-dock-top .wb-tb-sep,
+  .wb-footer.is-floating.wb-dock-bottom .wb-tb-sep {
+    width: 1px;
+    height: 24px;
+    margin: 0 2px;
+  }
+
+  .wb-footer.is-floating.wb-dock-top .wb-tb-btn,
+  .wb-footer.is-floating.wb-dock-bottom .wb-tb-btn { width: auto; padding-inline: 7px; }
+
+  .wb-footer.is-floating.wb-dock-top .wb-swatch,
+  .wb-footer.is-floating.wb-dock-bottom .wb-swatch { width: 40px; height: 40px; }
+
+  .wb-footer.is-floating [data-group="pages"] { display: none; }
+
+  .wb-footer.is-floating.is-collapsed {
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    overflow: hidden;
+  }
+
+  .wb-footer.is-floating.is-collapsed .wb-dock-grip,
+  .wb-footer.is-floating.is-collapsed .wb-toolbar-track { display: none; }
+
+  .wb-footer.is-floating.is-collapsed .wb-dock-current {
+    display: inline-flex;
+    width: 40px;
+    height: 40px;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: 0;
+    background: var(--surface);
+    color: var(--accent);
+    cursor: pointer;
+  }
+
+  .wb-palette-grid {
+    display: grid;
+    grid-template-columns: repeat(5, 40px);
+    gap: 8px;
+    padding: 8px;
   }
 }

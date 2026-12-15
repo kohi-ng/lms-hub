@@ -3,6 +3,7 @@
 import { api, resolveRelUrl } from '../api.js';
 import { icon } from '../icons.js';
 import { escapeHtml, renderSafeMarkdown } from '../md.js';
+import { mountDocViewer } from './docviewer.js';
 
 export const SNAP_POINTS = [
   { id: 'collapsed', pct: 0, label: 'Thu gọn' },
@@ -40,6 +41,17 @@ export function defaultDockForViewport(width, height) {
 
 const STORAGE_KEY = 'lms_refpane_v2';
 const LEGACY_SPLIT_KEY = 'lms_split_left_pct';
+const activeRefPanes = [];
+
+function onRefPaneShortcut(e) {
+  if (!(e.ctrlKey || e.metaKey) || !(e.key === '\\' || e.code === 'Backslash') || document.querySelector('.modal-backdrop')) return;
+  const pane = [...activeRefPanes].reverse().find((entry) => !entry.destroyed);
+  if (!pane) return;
+  e.preventDefault();
+  pane.toggle();
+}
+
+if (typeof window !== 'undefined') window.addEventListener('keydown', onRefPaneShortcut);
 
 function loadSavedPref(storageKey, defaultTab, defaultCollapsedOnPortrait) {
   const autoDock = defaultDockForViewport(window.innerWidth, window.innerHeight);
@@ -111,8 +123,20 @@ export function createRefPane(
 
   let currentPromptMd = questionMd;
   let libraryItems = null;
-  let previewItem = null;
-  let loadingLib = false;
+  let libraryPromise = null;
+  let dynamicTabs = [];
+  let activeDocViewer = null;
+  let renderToken = 0;
+  let restoredSession = false;
+  let destroyed = false;
+  let lastOpenSnap = state.snap === 'collapsed' ? 'third' : state.snap;
+  const scrollPositions = new Map();
+  const markdownCache = new Map();
+  const tabsSessionKey = `lms_refdocs_${lesson.lesson_key || ''}`;
+  let savedSession = { ids: [], active: '' };
+  try { savedSession = { ...savedSession, ...JSON.parse(window.sessionStorage.getItem(tabsSessionKey) || '{}') }; }
+  catch (_err) { /* ignore blocked storage */ }
+  if (typeof savedSession.active === 'string' && savedSession.active.startsWith('resource:')) state.tab = savedSession.active;
 
   shellEl.classList.add('ref-layout');
   shellEl.innerHTML = `
@@ -139,10 +163,28 @@ export function createRefPane(
   `;
 
   const paneEl = shellEl.querySelector('.ref-pane');
+  const tabsEl = shellEl.querySelector('.ref-pane-tabs');
   const bodyEl = shellEl.querySelector('#ref-pane-body');
   const dividerEl = shellEl.querySelector('#ref-divider');
   const dockBtn = shellEl.querySelector('#ref-dock-toggle');
   const mainSlot = shellEl.querySelector('#ref-main-slot');
+
+  function saveTabSession() {
+    try { window.sessionStorage.setItem(tabsSessionKey, JSON.stringify({ ids: dynamicTabs.map((tab) => tab.id), active: state.tab })); }
+    catch (_err) { /* ignore blocked storage */ }
+  }
+
+  function renderTabHeaders() {
+    tabsEl.querySelectorAll('.ref-pane-tab-wrap').forEach((el) => el.remove());
+    dynamicTabs.forEach((tab) => {
+      const wrapper = document.createElement('span');
+      wrapper.className = 'ref-pane-tab-wrap';
+      const label = Array.from(tab.title || 'Tài liệu').slice(0, 18).join('') + (Array.from(tab.title || '').length > 18 ? '…' : '');
+      wrapper.innerHTML = `<button class="ref-tab-btn" role="tab" data-tab="resource:${tab.id}" type="button" title="${escapeHtml(tab.title)}">${escapeHtml(label)}</button><button class="ref-tab-close" data-close-resource="${tab.id}" type="button" aria-label="Đóng ${escapeHtml(tab.title)}" title="Đóng tab">×</button>`;
+      tabsEl.append(wrapper);
+    });
+    applyLayout();
+  }
 
   function getSnapPct(snapId) {
     const found = SNAP_POINTS.find((s) => s.id === snapId);
@@ -167,143 +209,179 @@ export function createRefPane(
 
     paneEl.querySelectorAll('.ref-tab-btn').forEach((b) => {
       b.classList.toggle('active', b.dataset.tab === state.tab);
+      b.setAttribute('aria-selected', b.dataset.tab === state.tab ? 'true' : 'false');
     });
     paneEl.querySelectorAll('.ref-chip-btn').forEach((b) => {
       b.classList.toggle('active', b.dataset.snap === state.snap);
     });
   }
 
-  async function ensureLibraryLoaded() {
-    if (libraryItems !== null || loadingLib) return;
-    loadingLib = true;
-    try {
-      const data = await api.library({ lesson_key: lesson.lesson_key, with_parents: true });
-      libraryItems = data.resources || [];
-    } catch (_err) {
-      libraryItems = (lesson.resources || []).map((r) => ({ ...r }));
-    } finally {
-      loadingLib = false;
+  function restoreDynamicTabs() {
+    if (restoredSession) return;
+    restoredSession = true;
+    const ids = Array.isArray(savedSession.ids) ? savedSession.ids.slice(-6).map(String) : [];
+    dynamicTabs = ids.map((id) => libraryItems.find((item) => String(item.id) === id)).filter(Boolean);
+    if (state.tab.startsWith('resource:') && !dynamicTabs.some((item) => `resource:${item.id}` === state.tab)) {
+      state.tab = 'materials';
+      savePref(storageKey, state);
     }
+    renderTabHeaders();
+  }
+
+  async function ensureLibraryLoaded() {
+    if (libraryItems !== null) return;
+    if (!libraryPromise) {
+      libraryPromise = (async () => {
+        try {
+          const data = await api.library({ lesson_key: lesson.lesson_key, with_parents: true });
+          libraryItems = data.resources || [];
+        } catch (_err) {
+          libraryItems = (lesson.resources || []).map((r) => ({ ...r }));
+        }
+        restoreDynamicTabs();
+      })();
+    }
+    await libraryPromise;
+  }
+
+  function saveCurrentScroll() {
+    if (state.tab) scrollPositions.set(state.tab, bodyEl.scrollTop);
+  }
+
+  function mountMarkdown(title, markdown, url = '') {
+    bodyEl.innerHTML = '<div class="ref-doc-viewer-mount"></div>';
+    activeDocViewer = mountDocViewer(bodyEl.querySelector('.ref-doc-viewer-mount'), {
+      markdown,
+      title,
+      url,
+      scrollContainer: bodyEl,
+    });
+  }
+
+  async function renderResource(resource, token) {
+    const url = resolveRelUrl(resource.url);
+    if (resource.kind === 'markdown') {
+      bodyEl.innerHTML = '<div class="small muted">Đang tải tài liệu...</div>';
+      try {
+        let text = markdownCache.get(String(resource.id));
+        if (text === undefined) {
+          text = await api.fetchTextFile(resource.url);
+          markdownCache.set(String(resource.id), text);
+        }
+        if (token !== renderToken || destroyed) return;
+        mountMarkdown(resource.title, text, resource.url);
+      } catch (err) {
+        if (token === renderToken) bodyEl.innerHTML = `<div class="alert alert-err small">${escapeHtml(err.message)}</div>`;
+      }
+      return;
+    }
+    bodyEl.innerHTML = `
+      <div class="stack-sm ref-resource-view">
+        <div class="row-between"><strong>${escapeHtml(resource.title)}</strong><a class="btn btn-sm" href="${escapeHtml(url)}" target="_blank" rel="noopener">${icon('external')} Mở tab mới</a></div>
+        ${resource.kind === 'image'
+          ? `<a href="${escapeHtml(url)}" target="_blank" rel="noopener"><img src="${escapeHtml(url)}" alt="${escapeHtml(resource.title)}" /></a>`
+          : resource.kind === 'pdf'
+            ? `<object data="${escapeHtml(url)}" type="application/pdf" class="ref-resource-pdf"><a class="btn btn-sm btn-primary" href="${escapeHtml(url)}" target="_blank" rel="noopener">Mở PDF</a></object>`
+            : `<a class="btn btn-sm btn-primary" href="${escapeHtml(url)}" target="_blank" rel="noopener">${icon('download')} Tải tệp</a>`}
+      </div>`;
   }
 
   async function renderBody() {
+    const token = ++renderToken;
+    activeDocViewer?.destroy();
+    activeDocViewer = null;
     if (state.tab === 'prompt') {
-      bodyEl.innerHTML = `<div class="md-body" id="ref-md-target"></div>`;
+      bodyEl.innerHTML = '<div class="md-body" id="ref-md-target"></div>';
       renderSafeMarkdown(bodyEl.querySelector('#ref-md-target'), currentPromptMd || '_Chưa có đề bài._');
       return;
     }
-
     if (state.tab === 'lecture') {
-      if (lesson.lecture_md) {
-        bodyEl.innerHTML = `<div class="md-body" id="ref-md-target"></div>`;
-        renderSafeMarkdown(bodyEl.querySelector('#ref-md-target'), lesson.lecture_md);
-      } else {
-        bodyEl.innerHTML = `<div class="small muted">Bài này chưa có tệp <code>lecture.md</code>.</div>`;
-      }
+      if (lesson.lecture_md) mountMarkdown('Bài giảng', lesson.lecture_md);
+      else bodyEl.innerHTML = '<div class="small muted">Bài này chưa có tệp <code>lecture.md</code>.</div>';
       return;
     }
-
-    // Materials tab (3-tier inline preview)
-    if (previewItem) {
-      const url = resolveRelUrl(previewItem.url);
-      bodyEl.innerHTML = `
-        <div class="stack-sm">
-          <div class="row-between">
-            <button class="btn btn-sm" id="ref-preview-back" type="button">${icon('arrowLeft')} Danh sách</button>
-            <a class="btn btn-sm" href="${escapeHtml(url)}" target="_blank" rel="noopener">${icon('external')} Mở tab mới</a>
-          </div>
-          <div class="small"><strong>${escapeHtml(previewItem.title)}</strong></div>
-          <div id="ref-inline-preview" class="md-body">Đang tải...</div>
-        </div>
-      `;
-      bodyEl.querySelector('#ref-preview-back')?.addEventListener('click', () => {
-        previewItem = null;
-        renderBody();
-      });
-
-      const pvBox = bodyEl.querySelector('#ref-inline-preview');
-      if (previewItem.kind === 'markdown') {
-        api
-          .fetchTextFile(previewItem.url)
-          .then((txt) => renderSafeMarkdown(pvBox, txt))
-          .catch((err) => {
-            pvBox.innerHTML = `<div class="alert alert-err small">${escapeHtml(err.message)}</div>`;
-          });
-      } else if (previewItem.kind === 'image') {
-        pvBox.innerHTML = `<img src="${escapeHtml(url)}" alt="${escapeHtml(previewItem.title)}" style="border-radius:8px" />`;
-      } else if (previewItem.kind === 'pdf') {
-        pvBox.innerHTML = `<object data="${escapeHtml(url)}" type="application/pdf" style="width:100%;height:55dvh;border:1px solid var(--border);border-radius:8px"><a class="btn btn-sm btn-primary" href="${escapeHtml(url)}" target="_blank" rel="noopener">Mở PDF</a></object>`;
-      } else {
-        pvBox.innerHTML = `<a class="btn btn-sm btn-primary" href="${escapeHtml(url)}" target="_blank" rel="noopener">${icon('download')} Tải tệp</a>`;
-      }
-      return;
+    if (state.tab.startsWith('resource:')) {
+      await ensureLibraryLoaded();
+      if (token !== renderToken || destroyed) return;
+      const id = state.tab.slice('resource:'.length);
+      const resource = dynamicTabs.find((item) => String(item.id) === id) || libraryItems.find((item) => String(item.id) === id);
+      if (resource) { await renderResource(resource, token); return; }
+      state.tab = 'materials';
+      savePref(storageKey, state);
     }
-
-    bodyEl.innerHTML = `<div class="small muted">Đang tải tài liệu 3 tầng...</div>`;
+    bodyEl.innerHTML = '<div class="small muted">Đang tải tài liệu 3 tầng...</div>';
     await ensureLibraryLoaded();
+    if (token !== renderToken || destroyed) return;
     const list = libraryItems || [];
     if (list.length === 0) {
-      bodyEl.innerHTML = `<div class="small muted">Chưa có tài liệu cho bài học này.</div>`;
+      bodyEl.innerHTML = '<div class="small muted">Chưa có tài liệu cho bài học này.</div>';
       return;
     }
-
     const groups = [
-      { key: 'lesson', label: 'Tài liệu bài học', items: list.filter((r) => r.scope === 'lesson') },
-      { key: 'subject', label: 'Thư viện môn học', items: list.filter((r) => r.scope === 'subject') },
-      { key: 'global', label: 'Thư viện dùng chung', items: list.filter((r) => r.scope === 'global') },
-    ].filter((g) => g.items.length > 0);
-
-    bodyEl.innerHTML = `
-      <div class="stack-sm">
-        ${groups
-          .map(
-            (g) => `
-            <div class="ref-group">
-              <div class="ref-group-title">${escapeHtml(g.label)} (${g.items.length})</div>
-              ${g.items
-                .map(
-                  (r) => `
-                  <button class="ref-file-row" data-res-id="${r.id}" type="button">
-                    ${icon(r.kind === 'image' ? 'image' : 'file')}
-                    <span class="ref-file-name">${escapeHtml(r.title)}</span>
-                    <span class="chip">${escapeHtml(r.kind)}</span>
-                  </button>
-                `
-                )
-                .join('')}
-            </div>
-          `
-          )
-          .join('')}
-      </div>
-    `;
-
-    bodyEl.querySelectorAll('.ref-file-row').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const id = Number(btn.dataset.resId);
-        previewItem = list.find((r) => r.id === id) || null;
-        renderBody();
-      });
-    });
+      { label: 'Tài liệu bài học', items: list.filter((r) => r.scope === 'lesson') },
+      { label: 'Thư viện môn học', items: list.filter((r) => r.scope === 'subject') },
+      { label: 'Thư viện dùng chung', items: list.filter((r) => r.scope === 'global') },
+    ].filter((group) => group.items.length > 0);
+    bodyEl.innerHTML = `<div class="stack-sm">${groups.map((group) => `
+      <div class="ref-group"><div class="ref-group-title">${escapeHtml(group.label)} (${group.items.length})</div>
+        ${group.items.map((r) => `<button class="ref-file-row" data-res-id="${escapeHtml(r.id)}" type="button">${icon(r.kind === 'image' ? 'image' : 'file')}<span class="ref-file-name">${escapeHtml(r.title)}</span><span class="chip">${escapeHtml(r.kind)}</span></button>`).join('')}
+      </div>`).join('')}</div>`;
+    bodyEl.querySelectorAll('.ref-file-row').forEach((btn) => btn.addEventListener('click', () => {
+      const resource = list.find((item) => String(item.id) === btn.dataset.resId);
+      if (resource) openResource(resource);
+    }));
   }
 
-  // Tab switching
-  paneEl.querySelectorAll('.ref-tab-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.tab = btn.dataset.tab;
-      if (state.snap === 'collapsed') {
-        state.snap = 'third';
+  async function activateTab(tab) {
+    saveCurrentScroll();
+    state.tab = tab;
+    if (state.snap === 'collapsed') state.snap = lastOpenSnap || 'third';
+    savePref(storageKey, state);
+    saveTabSession();
+    applyLayout();
+    await renderBody();
+    requestAnimationFrame(() => { if (!destroyed && state.tab === tab) bodyEl.scrollTop = scrollPositions.get(tab) || 0; });
+  }
+
+  function openResource(resource) {
+    saveCurrentScroll();
+    const existing = dynamicTabs.find((item) => String(item.id) === String(resource.id));
+    if (!existing) {
+      dynamicTabs.push(resource);
+      if (dynamicTabs.length > 6) {
+        const removeIndex = dynamicTabs.findIndex((item) => `resource:${item.id}` !== state.tab);
+        const [removed] = dynamicTabs.splice(removeIndex < 0 ? 0 : removeIndex, 1);
+        scrollPositions.delete(`resource:${removed.id}`);
       }
-      previewItem = null;
-      savePref(storageKey, state);
-      applyLayout();
-      renderBody();
-    });
-  });
+    }
+    renderTabHeaders();
+    void activateTab(`resource:${resource.id}`);
+  }
+
+  function closeResource(id) {
+    saveCurrentScroll();
+    dynamicTabs = dynamicTabs.filter((item) => String(item.id) !== String(id));
+    scrollPositions.delete(`resource:${id}`);
+    if (state.tab === `resource:${id}`) state.tab = 'materials';
+    saveTabSession();
+    savePref(storageKey, state);
+    renderTabHeaders();
+    if (state.tab === 'materials') void renderBody();
+  }
+
+  function onTabClick(e) {
+    const closeBtn = e.target.closest('[data-close-resource]');
+    if (closeBtn) { e.preventDefault(); e.stopPropagation(); closeResource(closeBtn.dataset.closeResource); return; }
+    const tab = e.target.closest('.ref-tab-btn[data-tab]');
+    if (tab && tabsEl.contains(tab)) void activateTab(tab.dataset.tab);
+  }
+  tabsEl.addEventListener('click', onTabClick);
 
   // Quick snap chips
   paneEl.querySelectorAll('.ref-chip-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
+      if (btn.dataset.snap === 'collapsed' && state.snap !== 'collapsed') lastOpenSnap = state.snap;
+      else if (btn.dataset.snap !== 'collapsed') lastOpenSnap = btn.dataset.snap;
       state.snap = btn.dataset.snap;
       state.snapManual = true;
       savePref(storageKey, state);
@@ -316,6 +394,7 @@ export function createRefPane(
     state.dock = state.dock === 'left' ? 'top' : 'left';
     state.dockManual = true;
     if (state.snap === 'collapsed') state.snap = 'third';
+    if (state.snap !== 'collapsed') lastOpenSnap = state.snap;
     savePref(storageKey, state);
     applyLayout();
   });
@@ -372,6 +451,7 @@ export function createRefPane(
     shellEl.classList.remove('is-dragging');
     const snapped = nearestSnapPoint(lastPct);
     state.snap = snapped.id;
+    if (state.snap !== 'collapsed') lastOpenSnap = state.snap;
     savePref(storageKey, state);
     applyLayout();
   }
@@ -386,18 +466,21 @@ export function createRefPane(
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
       state.snap = nextSnapCycle(state.snap).id;
+      if (state.snap !== 'collapsed') lastOpenSnap = state.snap;
       savePref(storageKey, state);
       applyLayout();
     } else if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
       e.preventDefault();
       const idx = SNAP_POINTS.findIndex((s) => s.id === state.snap);
       state.snap = SNAP_POINTS[Math.min(SNAP_POINTS.length - 1, idx + 1)].id;
+      if (state.snap !== 'collapsed') lastOpenSnap = state.snap;
       savePref(storageKey, state);
       applyLayout();
     } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
       e.preventDefault();
       const idx = SNAP_POINTS.findIndex((s) => s.id === state.snap);
       state.snap = SNAP_POINTS[Math.max(0, idx - 1)].id;
+      if (state.snap !== 'collapsed') lastOpenSnap = state.snap;
       savePref(storageKey, state);
       applyLayout();
     }
@@ -406,19 +489,36 @@ export function createRefPane(
   applyLayout();
   renderBody();
 
-  return {
+  const controller = {
     paneEl,
     mainSlot,
+    toggle() {
+      if (state.snap === 'collapsed') state.snap = SNAP_POINTS.some((point) => point.id === lastOpenSnap) ? lastOpenSnap : 'third';
+      else { lastOpenSnap = state.snap; state.snap = 'collapsed'; }
+      state.snapManual = true;
+      savePref(storageKey, state);
+      applyLayout();
+    },
     setQuestionMd(md) {
       currentPromptMd = md || '';
       if (state.tab === 'prompt') renderBody();
     },
     destroy() {
+      if (destroyed) return;
+      destroyed = true;
+      renderToken += 1;
+      activeDocViewer?.destroy();
+      activeDocViewer = null;
       window.removeEventListener('resize', onViewportResize);
       dividerEl.removeEventListener('pointerdown', onPointerDown);
       dividerEl.removeEventListener('pointermove', onPointerMove);
       dividerEl.removeEventListener('pointerup', onPointerUp);
       dividerEl.removeEventListener('pointercancel', onPointerUp);
+      tabsEl.removeEventListener('click', onTabClick);
+      const index = activeRefPanes.indexOf(controller);
+      if (index >= 0) activeRefPanes.splice(index, 1);
     },
   };
+  activeRefPanes.push(controller);
+  return controller;
 }

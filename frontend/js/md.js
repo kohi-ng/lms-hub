@@ -51,6 +51,16 @@ export function restoreMathTokens(sanitizedHtml, tokens) {
   });
 }
 
+const SAFE_IMG_SRC_RE = /^(?:api\/files\/|\/lms\/api\/files\/|data:image\/(?:png|jpeg|jpg|webp|gif);base64,)/i;
+
+export function stripUnsafeImages(html) {
+  return String(html ?? '').replace(/<img\b[^>]*>/gi, (tag) => {
+    const m = tag.match(/\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i);
+    const src = (m && (m[1] ?? m[2] ?? m[3]) || '').trim();
+    return SAFE_IMG_SRC_RE.test(src) ? tag : '';
+  });
+}
+
 export function sanitizeMarkdownToHtml(rawMarkdown) {
   const { text, tokens } = extractMathTokens(rawMarkdown);
   const rawHtml =
@@ -67,11 +77,12 @@ export function sanitizeMarkdownToHtml(rawMarkdown) {
         })
       : escapeHtml(text);
 
-  return restoreMathTokens(cleanHtml, tokens);
+  return restoreMathTokens(stripUnsafeImages(cleanHtml), tokens);
 }
 
-export function renderSafeMarkdown(container, rawMarkdown) {
+export function renderSafeMarkdown(container, rawMarkdown, { errorColor = false } = {}) {
   if (!container) return;
+  container.classList?.toggle('has-katex-error-color', Boolean(errorColor));
   container.innerHTML = sanitizeMarkdownToHtml(rawMarkdown);
 
   if (typeof window.renderMathInElement === 'function') {

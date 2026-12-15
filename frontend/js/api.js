@@ -71,9 +71,10 @@ export const api = {
     request('GET', `api/lessons/${encodeURIComponent(subjectId)}/${encodeURIComponent(code)}/history`),
   createAttempt: (payload) => request('POST', 'api/attempts', { body: payload }),
   getAttempt: (attemptId) => request('GET', `api/attempts/${encodeURIComponent(attemptId)}`),
-  saveAnswer: (attemptId, qid, payload) =>
+  saveAnswer: (attemptId, qid, payload, { keepalive = false } = {}) =>
     request('PUT', `api/attempts/${encodeURIComponent(attemptId)}/answers/${encodeURIComponent(qid)}`, {
       body: payload,
+      keepalive,
     }),
   checkAnswer: (attemptId, qid, payload) =>
     request('POST', `api/attempts/${encodeURIComponent(attemptId)}/answers/${encodeURIComponent(qid)}/check`, {
