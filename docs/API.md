@@ -149,3 +149,54 @@ Thư viện tài nguyên 3 tầng (`global`, `subject`, `lesson`).
 
 ### 21. `GET /api/files/{rel_path:path}`
 Phục vụ tệp tĩnh an toàn dưới `courses/` và thư mục đính kèm của `submissions/`. Chặn `..`, đường dẫn tuyệt đối, symlink ra ngoài, `lesson.json`/`subject.json` và đuôi ngoài danh sách trắng (`md, txt, pdf, png, jpg, jpeg, gif, webp, svg`). Với `.svg` trả kèm `Content-Security-Policy: sandbox`.
+
+---
+
+## Mở rộng v2.1 — Thư viện quản lý được & Bảng viết A5
+
+Mọi thao tác ghi/sửa/xóa mềm/khôi phục của API Thư viện đều chạy qua khóa tuần tự hóa dùng chung của `AutoSyncManager`, tự làm mới fingerprint `courses/` và tăng `sync_version`. Thư mục `courses/_trash/` bị loại khỏi importer, watcher và bị chặn ở `GET /api/files/{path}`.
+
+### 22. `GET /api/library` (mở rộng v2.1)
+- Query bổ sung: `q` (tìm không phân biệt dấu theo `display_title`/`title`/`rel_path`), `kind` (`markdown|pdf|image|other`), `lesson_key` (`SUBJECT::CODE`) + `with_parents=1` (trả đủ 3 tầng bài > môn > chung), `include_trashed=1`.
+- **200 OK**: `{ "resources": [{ "id", "scope", "subject_id", "subject_title", "lesson_id", "lesson_code", "lesson_title", "kind", "title", "raw_title", "display_title", "rel_path", "url", "is_default", "origin", "size_bytes", "file_mtime", "trashed_at" }], "counts": { "global", "subject", "lesson" } }`
+
+### 23. `POST /api/library/upload`
+Tải 1 hoặc nhiều tệp (`multipart/form-data`: `file`, `scope`, `subject_id?`, `lesson_code?`, `title?`).
+- Đuôi cho phép: `md, txt, pdf, png, jpg, jpeg, webp, gif` (cấm `svg`, `html`, tệp thực thi); kiểm tra magic bytes cho `pdf`/ảnh và UTF-8 cho `md/txt`; tối đa 25 MB/tệp, 200 MB/đợt; trùng tên thêm hậu tố `-2`, `-3`; ghi nguyên tử; `origin="upload"`.
+- **200 OK**: `{ "items": [...], "count": N }`
+
+### 24. `POST /api/library/notes`
+Tạo tệp ghi chú `.md` mới (`origin="note"`), `content_md` <= 1 MB.
+- Body: `{ "scope": "global|subject|lesson", "subject_id?", "lesson_code?", "title", "content_md" }`
+- **200 OK**: đối tượng tài nguyên đã tạo.
+
+### 25. `PATCH /api/library/{id}`
+Đổi tên hiển thị (`display_title` trong DB, không đổi tên tệp trên đĩa) hoặc đặt/bỏ mặc định (`is_default`, chỉ hợp lệ ở tầng `lesson`, tối đa 1 mặc định mỗi bài).
+- Body: `{ "display_title?": "...", "is_default?": true | false }`
+- **200 OK**: đối tượng tài nguyên sau cập nhật.
+
+### 26. `DELETE /api/library/{id}`
+Xóa mềm: chuyển tệp sang `courses/_trash/<YYYYMMDD_HHMMSS>/<rel_path>`, lưu `trashed_at` và `trash_rel_path`.
+- **200 OK**: `{ "deleted": true, "id", "trashed_at", "trash_rel_path" }`
+
+### 27. `POST /api/library/{id}/restore`
+Khôi phục tệp từ thùng rác về vị trí gốc (tự thêm hậu tố nếu trùng tên và trả `"renamed": true`).
+- **200 OK**: `{ "restored": true, "renamed": false, "resource": {...} }`
+
+### 28. `GET /api/attempts/{id}/answers/{qid}/board`
+Lấy tài liệu `.pnote` v2 của câu `constructed`/`lab` (kể cả sau khi đã nộp).
+- **200 OK**: `{ "exists": true|false, "rev", "images_rev", "pages", "items_count", "updated_at", "doc": {...}|null }`
+
+### 29. `PUT /api/attempts/{id}/answers/{qid}/board`
+Lưu tài liệu `.pnote` v2 (<= 5 MB, 1–20 trang, 9 loại `k` chuẩn) với khóa lạc quan khi lượt còn `in_progress`.
+- Body: `{ "base_rev": 0, "doc": { "version": 2, "current": 0, "meta": {...}, "pages": [...] } }`
+- **200 OK**: `{ "rev", "images_rev", "pages", "items_count", "updated_at" }`
+- **409 CONFLICT** (khi `base_rev` lệch): `{ "error": { "code": "CONFLICT", "message": "..." }, "server": { "rev", "updated_at", "doc" } }`
+
+### 30. `POST /api/attempts/{id}/answers/{qid}/board/images`
+Thay thế nguyên tử bộ ảnh PNG bảng viết (`multipart/form-data`: `rev`, `page_count`, `page_1..page_N` PNG magic bytes, <= 8 MB/trang, <= 20 trang, `rev <= board.rev`). Xóa ảnh trang thừa cũ và đặt `boards.images_rev = rev`.
+- **200 OK**: `{ "rev", "images_rev", "count", "attachments": [...] }`
+
+### Mở rộng v2.1 trên endpoint hiện có
+- `GET /api/attempts/{id}`: mỗi `answers[]` thêm `board: {rev, images_rev, pages, items_count, updated_at} | null`; mỗi `attachments[]` thêm `source` (`upload|board`) và `page_no`.
+- `POST /api/attempts/{id}/submit`: ghi `<qid>_board.pnote` vào `*_attachments/`, gói Markdown liệt kê PNG bảng viết kèm `(bảng viết, trang n)`, và trả thêm `"warnings": ["board_images_stale:<qid>"]` nếu bảng viết có nét nhưng `images_rev < rev`.

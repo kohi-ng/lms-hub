@@ -11,7 +11,7 @@ from backend.db import get_connection, init_db
 def test_migration_on_empty_db_and_idempotency(tmp_path: Path) -> None:
     db_path = tmp_path / "fresh.db"
     applied1 = init_db(db_path)
-    assert applied1 == ["001_init"]
+    assert "001_init" in applied1 and "002_library_boards" in applied1
 
     applied2 = init_db(db_path)
     assert applied2 == []
@@ -87,7 +87,7 @@ def test_migration_preserves_legacy_v1_data_and_creates_backup(tmp_path: Path) -
     conn.close()
 
     applied = init_db(db_path)
-    assert applied == ["001_init"]
+    assert "001_init" in applied and "002_library_boards" in applied
     assert init_db(db_path) == []
 
     backups = list(tmp_path.glob("legacy.db.pre-migrate-*"))

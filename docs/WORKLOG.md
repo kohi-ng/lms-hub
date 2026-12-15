@@ -195,3 +195,11 @@ Nhánh phát triển: `feat/lms-v2` (tách từ commit gốc `854b9a4` trên `ma
   - Trình duyệt headless: `/usr/bin/google-chrome` (`159.0.8154.58`) đã có sẵn trên host -> ở Phase 5 cài `playwright` + `Pillow` vào venv tạm `/tmp/pw-venv` và chạy trực tiếp `executable_path="/usr/bin/google-chrome"` (không tải Chromium mới, dọn sạch sau Phase 5).
 - **Hạ tầng rclone**: đã hoàn tất trên host (`--allow-other`, `scope = drive`, `--poll-interval 15s`, `drive_writable: true`).
 - **Tài liệu đã lưu**: `docs/03-prompt-agy-tinh-chinh.md` (bản sao đặc tả), `docs/UI2_PLAN.md` (kế hoạch kiến trúc & sở hữu tệp). Đã clone chỉ-đọc `kohi-ng/lms-workspace-gas` vào `/tmp/gas-ref` để tham khảo `.pnote` / Writeboard (dọn sạch ở Phase 5).
+
+### Phase 1: Backend (Migration 002, API Thư viện, API Bảng viết, phối hợp Auto-Sync)
+- **Đã tạo/cập nhật**:
+  - `backend/migrations/002_library_boards.sql`: mở rộng `resources` (`display_title`, `origin`, `size_bytes`, `file_mtime`, `trashed_at`, `trash_rel_path`), mở rộng `attachments` (`source`, `page_no`), tạo bảng `boards` + 2 index.
+  - `backend/library.py`: quản lý thư viện 3 tầng (`GET /api/library` mở rộng `q`/`kind`/`lesson_key`/`with_parents`/`include_trashed`/`counts`, `POST /api/library/upload`, `POST /api/library/notes`, `PATCH /api/library/{id}`, `DELETE /api/library/{id}` xóa mềm vào `courses/_trash/`, `POST /api/library/{id}/restore`).
+  - `backend/boards.py`: xác thực `.pnote` v2 (9 loại `k`, 1–20 trang, <= 5 MB), `GET/PUT .../board` với khóa lạc quan `base_rev` (`409 CONFLICT` trả kèm `server`), `POST .../board/images` thay thế nguyên tử PNG trang bảng viết.
+  - `backend/files.py`, `backend/importer.py`, `backend/watcher.py`, `backend/service.py`, `backend/export.py`, `backend/errors.py`, `backend/schemas.py`, `backend/main.py`, `docs/API.md` (mục v2.1): chặn `_trash/` ở `/api/files/`, importer và watcher bỏ qua `courses/_trash/`, mọi thao tác ghi/sửa/xóa/khôi phục Thư viện đi qua khóa dùng chung `AutoSyncManager.run_library_mutation`, nộp bài ghi `<qid>_board.pnote` và liệt kê PNG bảng viết kèm `(bảng viết, trang n)` + cảnh báo `board_images_stale`.
+- **Kiểm chứng (`pytest -q`)**: `50 passed, 1 warning in 10.18s` (44 test cũ + `test_migration_002.py`, `test_library_manage.py`, `test_boards.py`).

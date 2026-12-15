@@ -11,7 +11,9 @@ import logging
 import os
 import threading
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Callable, Literal, TypeVar
+
+T = TypeVar("T")
 
 from backend.config import get_settings
 from backend.db import utc_now_iso
@@ -59,6 +61,8 @@ def scan_tree_fingerprint(
                 rel = f"{prefix}/{name}" if prefix else name
                 try:
                     if entry.is_dir(follow_symlinks=False):
+                        if mode == "courses" and prefix == "" and name == "_trash":
+                            continue
                         stack.append((Path(entry.path), rel))
                     elif entry.is_file(follow_symlinks=False):
                         if mode == "reviews" and not name.lower().endswith(".review.json"):
@@ -229,6 +233,28 @@ class AutoSyncManager:
                 self._committed_reviews_fp = new_fp
             if int(result.get("imported", 0)) > 0:
                 self.sync_version += 1
+            return result
+
+    async def run_library_mutation(self, fn: Callable[[], T]) -> T:
+        """Run a library write/rename/delete/restore under the shared sync lock and refresh courses fp."""
+        lock, _ = self._ensure_async_primitives()
+        async with lock:
+            def _exec() -> tuple[T, Fingerprint | None]:
+                with self._thread_lock:
+                    res = fn()
+                    fp: Fingerprint | None = None
+                    try:
+                        fp = scan_tree_fingerprint(get_settings().drive_dir / "courses", mode="courses")
+                    except OSError:
+                        pass
+                    return res, fp
+
+            result, new_fp = await asyncio.to_thread(_exec)
+            if new_fp is not None:
+                self._committed_courses_fp = new_fp
+            self.last_sync_at = utc_now_iso()
+            self.last_trigger = "manual"
+            self.sync_version += 1
             return result
 
     async def _sleep_interruptible(self, seconds: float) -> bool:

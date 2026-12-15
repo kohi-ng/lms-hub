@@ -227,17 +227,19 @@ def get_subject_detail(subject_id: str) -> dict[str, Any]:
 
         global_res = conn.execute(
             """
-            SELECT id, scope, kind, title, rel_path, is_default
+            SELECT id, scope, kind, COALESCE(NULLIF(TRIM(display_title), ''), title) AS title,
+                   display_title, origin, size_bytes, file_mtime, rel_path, is_default
             FROM resources
-            WHERE active = 1 AND scope = 'global'
+            WHERE active = 1 AND trashed_at IS NULL AND scope = 'global'
             ORDER BY title ASC
             """
         ).fetchall()
         subject_res = conn.execute(
             """
-            SELECT id, scope, kind, title, rel_path, is_default
+            SELECT id, scope, kind, COALESCE(NULLIF(TRIM(display_title), ''), title) AS title,
+                   display_title, origin, size_bytes, file_mtime, rel_path, is_default
             FROM resources
-            WHERE active = 1 AND scope = 'subject' AND subject_id = ?
+            WHERE active = 1 AND trashed_at IS NULL AND scope = 'subject' AND subject_id = ?
             ORDER BY title ASC
             """,
             (actual_sid,),
@@ -338,9 +340,9 @@ def get_student_lesson(subject_id: str, code: str) -> StudentLessonResponse:
 
         res_rows = conn.execute(
             """
-            SELECT id, scope, kind, title, rel_path, is_default
+            SELECT id, scope, kind, COALESCE(NULLIF(TRIM(display_title), ''), title) AS title, rel_path, is_default
             FROM resources
-            WHERE active = 1 AND (
+            WHERE active = 1 AND trashed_at IS NULL AND (
               (scope = 'lesson' AND lesson_id = ?)
               OR (scope = 'subject' AND subject_id = ?)
               OR scope = 'global'
@@ -461,10 +463,10 @@ def _serialize_attempt(conn: Any, attempt_id: int) -> dict[str, Any]:
     for ar in ans_rows:
         att_files = conn.execute(
             """
-            SELECT id, filename, mime, rel_path, size_bytes, created_at
+            SELECT id, filename, mime, rel_path, size_bytes, created_at, source, page_no
             FROM attachments
             WHERE answer_id = ?
-            ORDER BY id ASC
+            ORDER BY CASE source WHEN 'board' THEN 0 ELSE 1 END, COALESCE(page_no, 0) ASC, id ASC
             """,
             (ar["id"],),
         ).fetchall()
@@ -477,9 +479,27 @@ def _serialize_attempt(conn: Any, attempt_id: int) -> dict[str, Any]:
                 "url": _file_url(f["rel_path"]),
                 "size_bytes": f["size_bytes"],
                 "created_at": f["created_at"],
+                "source": f["source"] or "upload",
+                "page_no": f["page_no"],
             }
             for f in att_files
         ]
+
+        board_row = conn.execute(
+            "SELECT rev, images_rev, pages, items_count, updated_at FROM boards WHERE answer_id = ?",
+            (ar["id"],),
+        ).fetchone()
+        board_meta = (
+            {
+                "rev": int(board_row["rev"]),
+                "images_rev": int(board_row["images_rev"]),
+                "pages": int(board_row["pages"]),
+                "items_count": int(board_row["items_count"]),
+                "updated_at": board_row["updated_at"],
+            }
+            if board_row is not None
+            else None
+        )
 
         entry: dict[str, Any] = {
             "id": ar["id"],
@@ -493,6 +513,7 @@ def _serialize_attempt(conn: Any, attempt_id: int) -> dict[str, Any]:
             "max_score": ar["max_score"] if ar["max_score"] is not None else float(ar["question_points"]),
             "graded_at": ar["graded_at"],
             "attachments": attachments_list,
+            "board": board_meta,
         }
 
         # Reveal grading info ONLY when permitted (never leak during exam or unchecked practice!).
@@ -677,7 +698,12 @@ def save_answer(
             "SELECT COUNT(*) FROM attachments WHERE answer_id = ?",
             (ans["id"],),
         ).fetchone()[0]
-        has_content = bool((new_choice and new_choice.strip()) or new_text.strip() or att_count > 0)
+        board_row = conn.execute(
+            "SELECT items_count FROM boards WHERE answer_id = ?",
+            (ans["id"],),
+        ).fetchone()
+        has_board = board_row is not None and int(board_row["items_count"]) > 0
+        has_content = bool((new_choice and new_choice.strip()) or new_text.strip() or att_count > 0 or has_board)
 
         new_status = ans["grade_status"]
         new_score = ans["score"]
@@ -810,7 +836,7 @@ def upload_attachment(
             )
 
         existing_rows = conn.execute(
-            "SELECT filename FROM attachments WHERE answer_id = ? ORDER BY id ASC",
+            "SELECT filename FROM attachments WHERE answer_id = ? AND source = 'upload' ORDER BY id ASC",
             (ans["id"],),
         ).fetchall()
         if len(existing_rows) >= MAX_ATTACHMENTS_PER_ANSWER:
@@ -931,14 +957,29 @@ def _collect_package_data(conn: Any, attempt_id: int) -> dict[str, Any]:
 
     attachments_by_qid: dict[str, list[dict[str, Any]]] = {}
     all_attachment_names: list[str] = []
+    stale_board_qids: set[str] = set()
+    boards_to_export: list[tuple[str, str]] = []
     for r in ans_rows:
         files = conn.execute(
-            "SELECT id, filename, mime, rel_path, size_bytes FROM attachments WHERE answer_id = ? ORDER BY id ASC",
+            """
+            SELECT id, filename, mime, rel_path, size_bytes, source, page_no
+            FROM attachments
+            WHERE answer_id = ?
+            ORDER BY CASE source WHEN 'board' THEN 0 ELSE 1 END, COALESCE(page_no, 0) ASC, id ASC
+            """,
             (r["id"],),
         ).fetchall()
         if files:
             attachments_by_qid[r["qid"]] = [dict(f) for f in files]
             all_attachment_names.extend(f["filename"] for f in files)
+        b_row = conn.execute(
+            "SELECT doc_json, rev, images_rev, items_count FROM boards WHERE answer_id = ?",
+            (r["id"],),
+        ).fetchone()
+        if b_row is not None:
+            boards_to_export.append((r["qid"], b_row["doc_json"]))
+            if int(b_row["items_count"]) > 0 and int(b_row["images_rev"]) < int(b_row["rev"]):
+                stale_board_qids.add(r["qid"])
 
     awaiting_questions = [
         q
@@ -946,7 +987,6 @@ def _collect_package_data(conn: Any, attempt_id: int) -> dict[str, Any]:
         if q["type"] in ("constructed", "lab")
         and (answers_by_qid.get(q["qid"], {}).get("grade_status") in ("awaiting_review", "answered", "unanswered", "graded"))
     ]
-    # When awaiting_review answers exist, include specifically awaiting_review ones (or all constructed/lab for re-download).
     strictly_awaiting = [
         q
         for q in awaiting_questions
@@ -960,6 +1000,7 @@ def _collect_package_data(conn: Any, attempt_id: int) -> dict[str, Any]:
         awaiting_questions=target_questions,
         answers_by_qid=answers_by_qid,
         attachments_by_qid=attachments_by_qid,
+        stale_board_qids=stale_board_qids,
     )
 
     rel_path = att["export_path"] or build_export_rel_path(
@@ -984,6 +1025,8 @@ def _collect_package_data(conn: Any, attempt_id: int) -> dict[str, Any]:
         "content": content,
         "prompt_text": prompt_text,
         "awaiting_qids": [q["qid"] for q in target_questions],
+        "stale_board_qids": sorted(stale_board_qids),
+        "boards_to_export": boards_to_export,
         "attachments": [
             {**f, "url": _file_url(f["rel_path"])}
             for files in attachments_by_qid.values()
@@ -1039,6 +1082,12 @@ def _perform_export_write(attempt_id: int, export_rel_path: str) -> dict[str, An
         with begin_immediate() as conn:
             _relocate_draft_attachments(conn, attempt_id, export_rel_path, settings.drive_dir)
             pkg = _collect_package_data(conn, attempt_id)
+        # Write .pnote files for questions that have a Writeboard into *_attachments/
+        att_dir_rel = attachments_dir_rel_path(export_rel_path)
+        for qid, doc_json in pkg.get("boards_to_export") or []:
+            safe_qid = sanitize_slug(qid, max_len=24, fallback="Q")
+            pnote_abs = settings.drive_dir / att_dir_rel / f"{safe_qid}_board.pnote"
+            write_file_atomic(pnote_abs, doc_json)
         target_abs = settings.drive_dir / export_rel_path
         write_file_atomic(target_abs, pkg["content"])
         with begin_immediate() as conn:
@@ -1186,6 +1235,18 @@ def submit_attempt(attempt_id: int, elapsed_sec: int | None = None) -> dict[str,
             final_status = "awaiting_review"
 
         attempt_no = int(att["attempt_no"])
+        stale_rows = conn.execute(
+            """
+            SELECT q.qid
+            FROM boards b
+            JOIN answers ans ON ans.id = b.answer_id
+            JOIN questions q ON q.id = ans.question_id
+            WHERE ans.attempt_id = ? AND b.items_count > 0 AND b.images_rev < b.rev
+            ORDER BY q.sort_order ASC
+            """,
+            (attempt_id,),
+        ).fetchall()
+        submit_warnings = [f"board_images_stale:{r['qid']}" for r in stale_rows]
 
     # Export outside the DB write lock so filesystem latency never blocks SQLite.
     if need_export and export_path:
@@ -1209,6 +1270,7 @@ def submit_attempt(attempt_id: int, elapsed_sec: int | None = None) -> dict[str,
         "total_score": total_score,
         "max_score": total_max,
         "awaiting": awaiting_qids,
+        "warnings": submit_warnings,
         "export": export_info,
         "prompt_text": prompt_text,
         "mcq_results": mcq_results,

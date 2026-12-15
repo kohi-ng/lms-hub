@@ -8,6 +8,7 @@ import json
 import math
 import re
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -505,35 +506,86 @@ def import_courses(
             kind = classify_resource_kind(file_path.name)
             res_title = title or file_path.name
             is_def_int = 1 if is_default else 0
+            try:
+                st = file_path.stat()
+                size_bytes = int(st.st_size)
+                file_mtime = datetime.fromtimestamp(st.st_mtime, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            except OSError:
+                size_bytes = None
+                file_mtime = None
+
             existing_res = conn.execute(
-                "SELECT scope, subject_id, lesson_id, kind, title, is_default, active FROM resources WHERE rel_path = ?",
+                """
+                SELECT scope, subject_id, lesson_id, kind, title, display_title, origin,
+                       size_bytes, file_mtime, is_default, active, trashed_at
+                FROM resources
+                WHERE rel_path = ?
+                """,
                 (rel_path,),
             ).fetchone()
-            if existing_res is None or (
-                existing_res["scope"],
-                existing_res["subject_id"],
-                existing_res["lesson_id"],
-                existing_res["kind"],
-                existing_res["title"],
-                int(existing_res["is_default"]),
-                int(existing_res["active"]),
-            ) != (scope, subject_id, lesson_id, kind, res_title, is_def_int, 1):
+
+            if existing_res is None:
                 changed = True
                 conn.execute(
                     """
-                    INSERT INTO resources (scope, subject_id, lesson_id, kind, title, rel_path, is_default, active)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, 1)
-                    ON CONFLICT(rel_path) DO UPDATE SET
-                      scope = excluded.scope,
-                      subject_id = excluded.subject_id,
-                      lesson_id = excluded.lesson_id,
-                      kind = excluded.kind,
-                      title = excluded.title,
-                      is_default = excluded.is_default,
-                      active = 1
+                    INSERT INTO resources (
+                      scope, subject_id, lesson_id, kind, title, display_title, origin,
+                      size_bytes, file_mtime, rel_path, is_default, active, trashed_at, trash_rel_path
+                    ) VALUES (?, ?, ?, ?, ?, NULL, 'scan', ?, ?, ?, ?, 1, NULL, NULL)
                     """,
-                    (scope, subject_id, lesson_id, kind, res_title, rel_path, is_def_int),
+                    (scope, subject_id, lesson_id, kind, res_title, size_bytes, file_mtime, rel_path, is_def_int),
                 )
+            elif existing_res["trashed_at"] is not None:
+                # Manually copied back over a trashed path -> treat as a fresh scanned file.
+                changed = True
+                conn.execute(
+                    """
+                    UPDATE resources
+                    SET scope = ?, subject_id = ?, lesson_id = ?, kind = ?, title = ?,
+                        display_title = NULL, origin = 'scan', size_bytes = ?, file_mtime = ?,
+                        is_default = ?, active = 1, trashed_at = NULL, trash_rel_path = NULL
+                    WHERE rel_path = ?
+                    """,
+                    (scope, subject_id, lesson_id, kind, res_title, size_bytes, file_mtime, is_def_int, rel_path),
+                )
+            else:
+                # Preserve user-managed display_title, origin ('upload'|'note'), and user-set is_default.
+                keep_is_default = (
+                    int(existing_res["is_default"])
+                    if existing_res["origin"] in ("upload", "note") or int(existing_res["is_default"]) == 1
+                    else is_def_int
+                )
+                if (
+                    existing_res["scope"],
+                    existing_res["subject_id"],
+                    existing_res["lesson_id"],
+                    existing_res["kind"],
+                    existing_res["title"],
+                    existing_res["size_bytes"],
+                    existing_res["file_mtime"],
+                    int(existing_res["is_default"]),
+                    int(existing_res["active"]),
+                ) != (
+                    scope,
+                    subject_id,
+                    lesson_id,
+                    kind,
+                    res_title,
+                    size_bytes,
+                    file_mtime,
+                    keep_is_default,
+                    1,
+                ):
+                    changed = True
+                    conn.execute(
+                        """
+                        UPDATE resources
+                        SET scope = ?, subject_id = ?, lesson_id = ?, kind = ?, title = ?,
+                            size_bytes = ?, file_mtime = ?, is_default = ?, active = 1
+                        WHERE rel_path = ?
+                        """,
+                        (scope, subject_id, lesson_id, kind, res_title, size_bytes, file_mtime, keep_is_default, rel_path),
+                    )
 
         # Tier 1: courses/_library/ (global)
         global_lib_dir = courses_dir / "_library"
@@ -544,7 +596,7 @@ def import_courses(
         for subj_dir in sorted(courses_dir.iterdir()):
             if not subj_dir.is_dir():
                 continue
-            if subj_dir.name.startswith(".") or subj_dir.name == "_library":
+            if subj_dir.name.startswith(".") or subj_dir.name in ("_library", "_trash"):
                 continue
 
             subj_json_path = subj_dir / "subject.json"
@@ -993,7 +1045,9 @@ def import_courses(
                         (now, row["id"]),
                     )
 
-            for row in conn.execute("SELECT id, rel_path FROM resources WHERE active = 1").fetchall():
+            for row in conn.execute(
+                "SELECT id, rel_path FROM resources WHERE active = 1 AND trashed_at IS NULL"
+            ).fetchall():
                 if row["rel_path"] not in seen_resource_paths:
                     changed = True
                     conn.execute("UPDATE resources SET active = 0 WHERE id = ?", (row["id"],))

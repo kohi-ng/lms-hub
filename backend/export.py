@@ -89,6 +89,7 @@ def render_grading_packet(
     awaiting_questions: list[dict[str, Any]],
     answers_by_qid: dict[str, dict[str, Any]],
     attachments_by_qid: dict[str, list[dict[str, Any]]],
+    stale_board_qids: set[str] | None = None,
 ) -> str:
     """Render self-contained Markdown grading packet for Gemini Web (no MCQ, no emoji)."""
     # Defense in depth: strictly filter out any MCQ questions.
@@ -164,9 +165,15 @@ def render_grading_packet(
         )
         if atts:
             for att in atts:
-                lines.append(f"- {att['filename']} (`{att['rel_path']}`)")
+                if att.get("source") == "board":
+                    p_no = att.get("page_no") or 1
+                    lines.append(f"- {att['filename']} (`{att['rel_path']}`) (bảng viết, trang {p_no})")
+                else:
+                    lines.append(f"- {att['filename']} (`{att['rel_path']}`)")
         else:
             lines.append("(không có)")
+        if stale_board_qids and qid in stale_board_qids:
+            lines.append("- Lưu ý: bảng viết đã được chỉnh sửa sau lần xuất ảnh gần nhất (board_images_stale).")
 
         lines.extend(["", "---"])
 

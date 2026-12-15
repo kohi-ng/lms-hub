@@ -8,17 +8,29 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, File, Query, Request, UploadFile
+from fastapi import FastAPI, File, Form, Query, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from backend.boards import get_board, put_board, upload_board_images
 from backend.config import get_settings
 from backend.db import check_db_health, check_drive_writable, init_db, list_subjects
 from backend.errors import ApiError, register_error_handlers
 from backend.files import resolve_safe_file
+from backend.library import (
+    create_library_note,
+    patch_library_item,
+    query_library,
+    restore_library_item,
+    soft_delete_library_item,
+    upload_library_files,
+)
 from backend.schemas import (
     CheckAnswerRequest,
     CreateAttemptRequest,
+    CreateLibraryNoteRequest,
+    PatchLibraryRequest,
+    PutBoardRequest,
     ReviewAttemptRequest,
     SaveAnswerRequest,
     StudentLessonResponse,
@@ -224,6 +236,55 @@ def create_app() -> FastAPI:
     def api_delete_attachment(attachment_id: int) -> dict[str, Any]:
         return delete_attachment(attachment_id)
 
+    @fastapi_app.get("/api/attempts/{attempt_id}/answers/{qid}/board")
+    def api_get_board(attempt_id: int, qid: str) -> dict[str, Any]:
+        return get_board(attempt_id=attempt_id, qid=qid)
+
+    @fastapi_app.put("/api/attempts/{attempt_id}/answers/{qid}/board")
+    def api_put_board(attempt_id: int, qid: str, body: PutBoardRequest) -> dict[str, Any]:
+        return put_board(
+            attempt_id=attempt_id,
+            qid=qid,
+            base_rev=body.base_rev,
+            doc=body.doc,
+        )
+
+    @fastapi_app.post("/api/attempts/{attempt_id}/answers/{qid}/board/images")
+    async def api_upload_board_images(
+        attempt_id: int,
+        qid: str,
+        request: Request,
+    ) -> dict[str, Any]:
+        form = await request.form()
+        raw_rev = form.get("rev")
+        raw_page_count = form.get("page_count")
+        try:
+            rev = int(str(raw_rev))
+            page_count = int(str(raw_page_count))
+        except (TypeError, ValueError) as exc:
+            raise ApiError("INVALID_INPUT", "Thiếu hoặc sai kiểu trường rev / page_count.", status_code=400) from exc
+
+        uploads: list[UploadFile] = []
+        try:
+            for idx in range(1, page_count + 1):
+                item = form.get(f"page_{idx}")
+                if not isinstance(item, UploadFile) and not hasattr(item, "file"):
+                    raise ApiError("INVALID_INPUT", f"Thiếu tệp ảnh page_{idx}.", status_code=400)
+                uploads.append(item)  # type: ignore[arg-type]
+            return upload_board_images(
+                attempt_id=attempt_id,
+                qid=qid,
+                rev=rev,
+                page_count=page_count,
+                page_streams=[u.file for u in uploads],
+            )
+        finally:
+            for u in uploads:
+                try:
+                    u.file.close()
+                except Exception:
+                    pass
+
     @fastapi_app.post("/api/attempts/{attempt_id}/submit")
     def api_submit_attempt(
         attempt_id: int,
@@ -273,14 +334,92 @@ def create_app() -> FastAPI:
         scope: str | None = Query(default=None),
         subject_id: str | None = Query(default=None),
         lesson_code: str | None = Query(default=None),
+        lesson_key: str | None = Query(default=None),
+        with_parents: bool = Query(default=False),
+        kind: str | None = Query(default=None),
+        q: str | None = Query(default=None),
+        include_trashed: bool = Query(default=False),
     ) -> dict[str, Any]:
-        return {
-            "resources": list_library(
-                scope=scope,
-                subject_id=subject_id,
-                lesson_code=lesson_code,
+        return query_library(
+            scope=scope,
+            subject_id=subject_id,
+            lesson_code=lesson_code,
+            lesson_key=lesson_key,
+            with_parents=with_parents,
+            kind=kind,
+            q=q,
+            include_trashed=include_trashed,
+        )
+
+    @fastapi_app.post("/api/library/upload")
+    async def api_library_upload(
+        request: Request,
+        file: list[UploadFile] = File(...),
+        scope: str = Form(...),
+        subject_id: str | None = Form(default=None),
+        lesson_code: str | None = Form(default=None),
+        title: str | None = Form(default=None),
+    ) -> dict[str, Any]:
+        try:
+            file_pairs = [(u.filename or "file", u.file) for u in file]
+            return await request.app.state.sync_manager.run_library_mutation(
+                lambda: upload_library_files(
+                    files=file_pairs,
+                    scope=scope,
+                    subject_id=subject_id,
+                    lesson_code=lesson_code,
+                    title=title,
+                )
             )
-        }
+        finally:
+            for u in file:
+                try:
+                    u.file.close()
+                except Exception:
+                    pass
+
+    @fastapi_app.post("/api/library/notes")
+    async def api_library_create_note(
+        request: Request,
+        body: CreateLibraryNoteRequest,
+    ) -> dict[str, Any]:
+        return await request.app.state.sync_manager.run_library_mutation(
+            lambda: create_library_note(
+                scope=body.scope,
+                subject_id=body.subject_id,
+                lesson_code=body.lesson_code,
+                title=body.title,
+                content_md=body.content_md,
+            )
+        )
+
+    @fastapi_app.patch("/api/library/{resource_id}")
+    async def api_library_patch(
+        request: Request,
+        resource_id: int,
+        body: PatchLibraryRequest,
+    ) -> dict[str, Any]:
+        has_display_title = "display_title" in body.model_fields_set
+        return await request.app.state.sync_manager.run_library_mutation(
+            lambda: patch_library_item(
+                resource_id,
+                display_title=body.display_title,
+                has_display_title=has_display_title,
+                is_default=body.is_default,
+            )
+        )
+
+    @fastapi_app.delete("/api/library/{resource_id}")
+    async def api_library_delete(request: Request, resource_id: int) -> dict[str, Any]:
+        return await request.app.state.sync_manager.run_library_mutation(
+            lambda: soft_delete_library_item(resource_id)
+        )
+
+    @fastapi_app.post("/api/library/{resource_id}/restore")
+    async def api_library_restore(request: Request, resource_id: int) -> dict[str, Any]:
+        return await request.app.state.sync_manager.run_library_mutation(
+            lambda: restore_library_item(resource_id)
+        )
 
     @fastapi_app.get("/api/files/{rel_path:path}")
     def api_get_file(rel_path: str) -> FileResponse:

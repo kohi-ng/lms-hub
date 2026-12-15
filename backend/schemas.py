@@ -113,6 +113,24 @@ class ReviewAttemptRequest(BaseModel):
     manual: list[ManualGradeItem] | None = None
 
 
+class CreateLibraryNoteRequest(BaseModel):
+    scope: Literal["global", "subject", "lesson"]
+    subject_id: str | None = None
+    lesson_code: str | None = None
+    title: str = Field(..., min_length=1, max_length=200)
+    content_md: str = ""
+
+
+class PatchLibraryRequest(BaseModel):
+    display_title: str | None = None
+    is_default: bool | None = None
+
+
+class PutBoardRequest(BaseModel):
+    base_rev: int = Field(..., ge=0)
+    doc: dict[str, Any]
+
+
 class GenericPayload(BaseModel):
     model_config = ConfigDict(extra="allow")
 
