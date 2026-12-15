@@ -140,7 +140,8 @@ export function createWriteboardToolbar(mountEl, popoverHostEl, handlers) {
   popoverHostEl.appendChild(popoverEl);
 
   function renderColors() {
-    const all = [...SWATCHES, ...recentColors];
+    const compact = mountEl.classList.contains('is-dock-mode');
+    const all = compact ? SWATCHES.slice(0, 4) : [...SWATCHES, ...recentColors];
     colorsGroup.innerHTML = all
       .map(
         (hex) => `
@@ -154,7 +155,17 @@ export function createWriteboardToolbar(mountEl, popoverHostEl, handlers) {
           ></button>
         `
       )
-      .join('');
+      .join('') + (compact
+        ? `<button class="wb-tb-btn wb-palette-btn" type="button" data-action="color-menu" title="Bảng màu" aria-label="Mở bảng màu">${icon('more')}</button>`
+        : '');
+  }
+
+  function selectColor(hex) {
+    if (!SWATCHES.includes(hex)) {
+      recentColors = [hex, ...recentColors.filter((c) => c !== hex)].slice(0, 6);
+      saveRecentColors(recentColors);
+    }
+    handlers.onColor?.(hex);
   }
 
   function effectiveKind() {
@@ -239,6 +250,20 @@ export function createWriteboardToolbar(mountEl, popoverHostEl, handlers) {
         <div class="row-wrap">
           <button class="btn btn-sm" type="button" data-pop="dup-page" ${state.pageCount >= MAX_PAGES ? 'disabled' : ''}>Nhân đôi trang</button>
           <button class="btn btn-sm btn-danger" type="button" data-pop="del-page" ${state.pageCount <= 1 ? 'disabled' : ''}>Xóa trang này</button>
+        </div>
+      `;
+      return;
+    }
+
+    if (openPopover === 'colors') {
+      const all = [...SWATCHES, ...recentColors];
+      popoverEl.innerHTML = `
+        <div class="wb-pop-head">
+          <strong>Màu nét</strong>
+          <button class="btn btn-sm btn-ghost" type="button" data-pop="close">Đóng</button>
+        </div>
+        <div class="wb-palette-grid">
+          ${all.map((hex) => `<button class="wb-swatch ${state.color.toLowerCase() === hex.toLowerCase() ? 'is-active' : ''}" type="button" data-pop="color:${escapeHtml(hex)}" style="--swatch:${escapeHtml(hex)}" title="Màu ${escapeHtml(hex)}" aria-label="Màu ${escapeHtml(hex)}"></button>`).join('')}
         </div>
       `;
       return;
@@ -352,6 +377,9 @@ export function createWriteboardToolbar(mountEl, popoverHostEl, handlers) {
     } else if (cmd === 'zoom100') {
       handlers.onZoom100?.();
       closePopover();
+    } else if (cmd.startsWith('color:')) {
+      selectColor(cmd.slice(6));
+      closePopover();
     } else if (cmd === 'shortcuts') {
       openPopover = 'shortcuts';
       renderPopover();
@@ -395,11 +423,7 @@ export function createWriteboardToolbar(mountEl, popoverHostEl, handlers) {
     const swatchBtn = e.target.closest('[data-color]');
     if (swatchBtn) {
       const hex = swatchBtn.getAttribute('data-color');
-      if (!SWATCHES.includes(hex)) {
-        recentColors = [hex, ...recentColors.filter((c) => c !== hex)].slice(0, 6);
-        saveRecentColors(recentColors);
-      }
-      handlers.onColor?.(hex);
+      selectColor(hex);
       return;
     }
 
@@ -410,6 +434,9 @@ export function createWriteboardToolbar(mountEl, popoverHostEl, handlers) {
         const idx = ALPHA_LEVELS.findIndex((lv) => Math.abs(lv - state.alpha) < 0.05);
         const next = ALPHA_LEVELS[(idx + 1) % ALPHA_LEVELS.length];
         handlers.onAlpha?.(next);
+      } else if (act === 'color-menu') {
+        openPopover = openPopover === 'colors' ? null : 'colors';
+        renderPopover();
       } else if (act === 'fill') {
         handlers.onFill?.(!state.fill);
       } else if (act === 'bold') {
@@ -501,6 +528,11 @@ export function createWriteboardToolbar(mountEl, popoverHostEl, handlers) {
     closePopover,
     isPopoverOpen() {
       return Boolean(openPopover);
+    },
+    setDockMode(value) {
+      mountEl.classList.toggle('is-dock-mode', Boolean(value));
+      renderState();
+      updateEdgeFade();
     },
     destroy() {
       stopHold();

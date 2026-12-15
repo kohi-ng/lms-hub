@@ -1,6 +1,7 @@
 import { api } from '../api.js';
 import { icon } from '../icons.js';
 import { isZen, toggleZen } from '../components/zen.js';
+import { createDockController } from './dock.js';
 import { escapeHtml } from '../md.js';
 import { formatDateTime, showToast } from '../state.js';
 import { WriteboardCanvas, exportPagePng, renderPageThumb } from './canvas.js';
@@ -23,6 +24,11 @@ export { renderPageThumb, exportPagePng };
 
 const PEN_ONLY_KEY = 'lms_wb_pen_only_v1';
 const SMOOTH_KEY = 'lms_wb_smooth_v1';
+const DOCK_TOOL_ICONS = {
+  select: 'cursor', pen: 'pen', highlighter: 'highlighter', eraser: 'eraser',
+  line: 'line', arrow: 'arrow', rect: 'rect', ellipse: 'ellipse', text: 'type',
+  ruler: 'ruler', protractor: 'protractor',
+};
 
 const STATUS_META = {
   synced: { text: 'Đã đồng bộ', cls: 'chip-ok' },
@@ -240,10 +246,16 @@ export async function openBoard(ctx) {
     <header class="wb-header">
       <div class="wb-header-left">
         <span class="chip chip-accent">${escapeHtml(ctx.qid)}</span>
-        <span class="wb-header-page small muted" data-role="page-label">Trang 1/1</span>
         <span class="chip wb-sync-chip" data-role="sync-chip">Đang tải...</span>
       </div>
       <div class="wb-header-right">
+        <div class="wb-header-pages" role="group" aria-label="Điều hướng trang và thu phóng">
+          <button class="btn btn-sm btn-ghost" type="button" data-page-command="prev" aria-label="Trang trước" title="Trang trước">${icon('chevronLeft')}</button>
+          <span class="wb-header-page-count small muted" data-role="page-label">Trang 1/1</span>
+          <button class="btn btn-sm btn-ghost" type="button" data-page-command="next" aria-label="Trang sau" title="Trang sau">${icon('chevronRight')}</button>
+          <button class="btn btn-sm" type="button" data-zoom-command="fit" title="Vừa trang">Vừa</button>
+          <button class="btn btn-sm" type="button" data-zoom-command="100" title="Thu phóng 100%">100%</button>
+        </div>
         <button class="btn btn-sm wb-zen-btn" type="button" data-action="toggle-zen" aria-pressed="${isZen()}" title="Bật/tắt chế độ Zen (Alt+Z)">${icon('maximize')} <span>Zen</span></button>
         <button class="btn btn-sm" type="button" data-action="export-png">${icon('image')} Xuất ảnh</button>
         <button class="btn btn-sm btn-primary" type="button" data-action="close-board">${icon('x')} Đóng</button>
@@ -273,6 +285,8 @@ export async function openBoard(ctx) {
   const closeBtn = overlay.querySelector('[data-action="close-board"]');
   const wbBodyEl = overlay.querySelector('[data-role="wb-body"]');
   const toolbarHostEl = overlay.querySelector('[data-role="toolbar-host"]');
+  const headerPrevPageBtn = overlay.querySelector('[data-page-command="prev"]');
+  const headerNextPageBtn = overlay.querySelector('[data-page-command="next"]');
 
   // Mount reusable RefPane with default tab "Đề bài" (collapsed by default on portrait phone)
   let refPane = null;
@@ -295,6 +309,7 @@ export async function openBoard(ctx) {
     <div class="wb-page-dots" data-role="page-dots" hidden></div>
   `;
   stageParentEl.appendChild(mainPaneEl);
+  mainPaneEl.append(toolbarHostEl);
   const stageHostEl = mainPaneEl.querySelector('[data-role="stage-host"]');
   const pageDotsEl = mainPaneEl.querySelector('[data-role="page-dots"]');
 
@@ -306,6 +321,7 @@ export async function openBoard(ctx) {
 
   let canvas = null;
   let toolbar = null;
+  let dockController = null;
   const history = new HistoryStack();
   let closing = false;
 
@@ -402,7 +418,15 @@ export async function openBoard(ctx) {
     const page = canvas.getPage();
     const total = doc.pages.length;
     const cur = doc.current;
-    pageLabelEl.textContent = `Trang ${cur + 1}/${total}`;
+    pageLabelEl.textContent = `${cur + 1}/${total}`;
+    headerPrevPageBtn.disabled = cur <= 0;
+    headerNextPageBtn.disabled = cur >= total - 1;
+    const currentToolBtn = toolbarHostEl.querySelector('[data-role="dock-current"]');
+    if (currentToolBtn) {
+      currentToolBtn.innerHTML = icon(DOCK_TOOL_ICONS[canvas.tool] || 'pen');
+      currentToolBtn.setAttribute('aria-label', `Mở hộp công cụ. Công cụ hiện tại: ${canvas.tool}`);
+      currentToolBtn.title = `Mở hộp công cụ: ${canvas.tool}`;
+    }
 
     if (total > 1) {
       pageDotsEl.hidden = false;
@@ -581,6 +605,26 @@ export async function openBoard(ctx) {
       canvas.zoom100();
     },
   });
+
+  toolbarHostEl.insertAdjacentHTML('afterbegin', `
+    <button class="wb-dock-grip" type="button" aria-label="Kéo để đổi cạnh hộp công cụ; nhấp đúp để thu gọn" title="Kéo để đổi cạnh · Nhấp đúp để thu gọn">${icon('grip')}</button>
+    <button class="wb-dock-current" data-role="dock-current" type="button" aria-label="Mở hộp công cụ">${icon('pen')}</button>
+  `);
+  const dockGripEl = toolbarHostEl.querySelector('.wb-dock-grip');
+  const dockCurrentBtn = toolbarHostEl.querySelector('[data-role="dock-current"]');
+  dockController = createDockController({ mainPane: mainPaneEl, dock: toolbarHostEl, grip: dockGripEl, canvas, toolbar });
+  dockCurrentBtn.addEventListener('click', () => dockController.setCollapsed(false));
+
+  headerPrevPageBtn.addEventListener('click', () => goToPage(canvas.doc.current - 1));
+  headerNextPageBtn.addEventListener('click', () => goToPage(canvas.doc.current + 1));
+  overlay.querySelector('[data-zoom-command="fit"]')?.addEventListener('click', () => canvas.fitPage());
+  overlay.querySelector('[data-zoom-command="100"]')?.addEventListener('click', () => canvas.zoom100());
+
+  const onStagePointerDown = () => toolbarHostEl.classList.add('is-pen-down');
+  const onStagePointerUp = () => toolbarHostEl.classList.remove('is-pen-down');
+  stageHostEl.addEventListener('pointerdown', onStagePointerDown, { passive: true });
+  stageHostEl.addEventListener('pointerup', onStagePointerUp, { passive: true });
+  stageHostEl.addEventListener('pointercancel', onStagePointerUp, { passive: true });
 
   syncUiFromDoc();
 
@@ -790,7 +834,11 @@ export async function openBoard(ctx) {
     } catch (_err) {
       // ignore
     }
+    dockController.destroy();
     toolbar.destroy();
+    stageHostEl.removeEventListener('pointerdown', onStagePointerDown);
+    stageHostEl.removeEventListener('pointerup', onStagePointerUp);
+    stageHostEl.removeEventListener('pointercancel', onStagePointerUp);
     canvas.destroy();
     refPane?.destroy();
     overlay.remove();
