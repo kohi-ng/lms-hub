@@ -1,0 +1,642 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f172a" />
+  <title>LMS Hub Ready — Học tập & Bài tập đa môn</title>
+  <style>
+    :root {
+      --bg: #f1f5f9;
+      --surface: #ffffff;
+      --surface-soft: #f8fafc;
+      --text: #0f172a;
+      --muted: #475569;
+      --border: #e2e8f0;
+      --ok: #059669;
+      --ok-bg: #d1fae5;
+      --warn: #d97706;
+      --warn-bg: #fef3c7;
+      --err: #dc2626;
+      --err-bg: #fee2e2;
+      --info: #2563eb;
+      --info-bg: #dbeafe;
+      --radius: 14px;
+      --shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0b1120;
+        --surface: #111827;
+        --surface-soft: #1e293b;
+        --text: #f8fafc;
+        --muted: #94a3b8;
+        --border: #1f2937;
+        --ok: #34d399;
+        --ok-bg: rgba(16, 185, 129, 0.16);
+        --warn: #fbbf24;
+        --warn-bg: rgba(245, 158, 11, 0.16);
+        --err: #f87171;
+        --err-bg: rgba(239, 68, 68, 0.16);
+        --info: #60a5fa;
+        --info-bg: rgba(59, 130, 246, 0.16);
+        --shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+      }
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+      padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+    }
+
+    .container {
+      max-width: 880px;
+      margin: 0 auto;
+      padding: 16px 14px 40px;
+    }
+
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+      box-shadow: var(--shadow);
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 1.25rem;
+      letter-spacing: -0.01em;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .brand p {
+      margin: 4px 0 0;
+      font-size: 0.875rem;
+      color: var(--muted);
+    }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 0.8125rem;
+      font-weight: 600;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: var(--surface-soft);
+      color: var(--muted);
+      border: 1px solid var(--border);
+    }
+
+    .status-pill.ok {
+      background: var(--ok-bg);
+      color: var(--ok);
+      border-color: transparent;
+    }
+
+    .status-pill.err {
+      background: var(--err-bg);
+      color: var(--err);
+      border-color: transparent;
+    }
+
+    .dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: currentColor;
+      flex-shrink: 0;
+    }
+
+    .actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .btn {
+      min-height: 44px;
+      padding: 0 14px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface-soft);
+      color: var(--text);
+      font-size: 0.875rem;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: opacity 0.15s ease;
+    }
+
+    .btn:active {
+      opacity: 0.75;
+    }
+
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+      margin-top: 14px;
+    }
+
+    @media (max-width: 600px) {
+      .metrics {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .metric-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 12px 14px;
+      box-shadow: var(--shadow);
+    }
+
+    .metric-label {
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+
+    .metric-value {
+      font-size: 1rem;
+      font-weight: 700;
+      word-break: break-word;
+    }
+
+    .metric-sub {
+      font-size: 0.8rem;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+
+    .section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin: 22px 2px 12px;
+    }
+
+    .section-head h2 {
+      margin: 0;
+      font-size: 1.05rem;
+    }
+
+    .count-badge {
+      font-size: 0.8rem;
+      font-weight: 600;
+      color: var(--muted);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      padding: 4px 10px;
+      border-radius: 999px;
+    }
+
+    .subjects-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 12px;
+    }
+
+    @media (min-width: 720px) {
+      .subjects-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+
+    .subject-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+      box-shadow: var(--shadow);
+      display: flex;
+      flex-direction: column;
+    }
+
+    .accent-bar {
+      height: 5px;
+      width: 100%;
+    }
+
+    .subject-body {
+      padding: 14px 16px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      flex: 1;
+    }
+
+    .subject-top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .code-chip {
+      display: inline-block;
+      font-size: 0.75rem;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      padding: 3px 9px;
+      border-radius: 8px;
+      color: #ffffff;
+      flex-shrink: 0;
+    }
+
+    .semester {
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+
+    .subject-name {
+      margin: 0;
+      font-size: 1.05rem;
+      line-height: 1.35;
+    }
+
+    .subject-desc {
+      margin: 0;
+      font-size: 0.86rem;
+      color: var(--muted);
+    }
+
+    .subject-meta {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 0.82rem;
+      color: var(--muted);
+    }
+
+    .progress-track {
+      height: 7px;
+      background: var(--surface-soft);
+      border-radius: 999px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+    }
+
+    .progress-fill {
+      height: 100%;
+      border-radius: 999px;
+      transition: width 0.25s ease;
+    }
+
+    details.assignments {
+      margin-top: 4px;
+      border-top: 1px solid var(--border);
+      padding-top: 10px;
+    }
+
+    details.assignments summary {
+      cursor: pointer;
+      font-size: 0.86rem;
+      font-weight: 600;
+      min-height: 36px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      list-style: none;
+      user-select: none;
+    }
+
+    details.assignments summary::-webkit-details-marker {
+      display: none;
+    }
+
+    .assignment-list {
+      list-style: none;
+      margin: 8px 0 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .assignment-item {
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 0.84rem;
+    }
+
+    .assignment-row {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .assignment-title {
+      font-weight: 600;
+    }
+
+    .assignment-sub {
+      margin-top: 4px;
+      font-size: 0.78rem;
+      color: var(--muted);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .chip {
+      font-size: 0.72rem;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 999px;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .chip-graded, .chip-submitted {
+      background: var(--ok-bg);
+      color: var(--ok);
+    }
+
+    .chip-in_progress {
+      background: var(--info-bg);
+      color: var(--info);
+    }
+
+    .chip-pending {
+      background: var(--warn-bg);
+      color: var(--warn);
+    }
+
+    .alert {
+      margin-top: 14px;
+      padding: 14px 16px;
+      border-radius: var(--radius);
+      background: var(--err-bg);
+      color: var(--err);
+      font-size: 0.9rem;
+      display: none;
+    }
+
+    .skeleton {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px;
+      text-align: center;
+      color: var(--muted);
+      font-size: 0.9rem;
+    }
+
+    footer {
+      margin-top: 28px;
+      text-align: center;
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.85em;
+    }
+  </style>
+</head>
+<body>
+  <main class="container">
+    <header class="topbar">
+      <div class="brand">
+        <h1>LMS Hub Ready</h1>
+        <p>Khung học tập &amp; bài tập đa môn — sẵn sàng chuyển mã từ Google Apps Script</p>
+      </div>
+      <div class="actions">
+        <span id="health-pill" class="status-pill" aria-live="polite">
+          <span class="dot"></span>
+          <span id="health-text">Đang kiểm tra…</span>
+        </span>
+        <button id="refresh-btn" class="btn" type="button">Làm mới</button>
+      </div>
+    </header>
+
+    <div id="error-banner" class="alert" role="alert"></div>
+
+    <section class="metrics" aria-label="Trạng thái hệ thống">
+      <article class="metric-card">
+        <div class="metric-label">Cơ sở dữ liệu SQLite</div>
+        <div id="metric-db" class="metric-value">—</div>
+        <div id="metric-db-sub" class="metric-sub">Đang tải…</div>
+      </article>
+      <article class="metric-card">
+        <div class="metric-label">Phiên bản Image</div>
+        <div id="metric-version" class="metric-value">—</div>
+        <div id="metric-version-sub" class="metric-sub">Đang tải…</div>
+      </article>
+      <article class="metric-card">
+        <div class="metric-label">Ổ đĩa trống (/app/data)</div>
+        <div id="metric-disk" class="metric-value">—</div>
+        <div id="metric-disk-sub" class="metric-sub">Đang tải…</div>
+      </article>
+    </section>
+
+    <div class="section-head">
+      <h2>Danh sách môn học mẫu</h2>
+      <span id="subjects-count" class="count-badge">0 môn</span>
+    </div>
+
+    <section id="subjects-container" class="subjects-grid" aria-live="polite">
+      <div class="skeleton">Đang tải dữ liệu môn học từ SQLite…</div>
+    </section>
+
+    <footer>
+      API base: <code id="base-path-label">/</code> · FastAPI + SQLite WAL · Tailnet Only
+    </footer>
+  </main>
+
+  <script>
+    const rawPath = window.location.pathname.replace(/\/index\.html$/, '');
+    const basePath = rawPath.endsWith('/') ? rawPath : `${rawPath}/`;
+    const apiUrl = (path) => `${basePath}${path.replace(/^\/+/, '')}`;
+
+    document.getElementById('base-path-label').textContent = basePath;
+
+    const STATUS_LABELS = {
+      pending: 'Chưa làm',
+      in_progress: 'Đang làm',
+      submitted: 'Đã nộp',
+      graded: 'Đã chấm',
+    };
+
+    const KIND_LABELS = {
+      homework: 'Bài tập',
+      quiz: 'Trắc nghiệm',
+      exam: 'Kiểm tra',
+      reading: 'Đọc hiểu',
+    };
+
+    function escapeHtml(value) {
+      return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function formatDate(isoStr) {
+      if (!isoStr) return 'Không giới hạn';
+      const d = new Date(isoStr);
+      if (Number.isNaN(d.getTime())) return isoStr;
+      return d.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' });
+    }
+
+    function formatBytes(bytes) {
+      if (!Number.isFinite(bytes)) return '0 B';
+      if (bytes < 1024) return `${bytes} B`;
+      if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+      return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+    }
+
+    async function loadDashboard() {
+      const pill = document.getElementById('health-pill');
+      const healthText = document.getElementById('health-text');
+      const errorBanner = document.getElementById('error-banner');
+      const subjectsContainer = document.getElementById('subjects-container');
+
+      errorBanner.style.display = 'none';
+      pill.className = 'status-pill';
+      healthText.textContent = 'Đang kiểm tra…';
+
+      try {
+        const [healthRes, subjectsRes] = await Promise.all([
+          fetch(apiUrl('api/health'), { cache: 'no-store' }),
+          fetch(apiUrl('api/subjects'), { cache: 'no-store' }),
+        ]);
+
+        if (!healthRes.ok) throw new Error(`GET api/health lỗi HTTP ${healthRes.status}`);
+        if (!subjectsRes.ok) throw new Error(`GET api/subjects lỗi HTTP ${subjectsRes.status}`);
+
+        const health = await healthRes.json();
+        const subjectsData = await subjectsRes.json();
+
+        const isOk = health.status === 'ok';
+        pill.className = `status-pill ${isOk ? 'ok' : 'err'}`;
+        healthText.textContent = isOk ? 'LMS Hub Ready' : 'Lỗi kết nối';
+
+        const db = health.database || {};
+        document.getElementById('metric-db').textContent =
+          `${(db.status || 'unknown').toUpperCase()} (${(db.journal_mode || '-').toUpperCase()})`;
+        document.getElementById('metric-db-sub').textContent =
+          `${db.subjects_count ?? 0} môn · ${db.assignments_count ?? 0} bài tập · ${formatBytes(db.size_bytes ?? 0)}`;
+
+        document.getElementById('metric-version').textContent =
+          health.image_version || health.app_version || 'local-dev';
+        document.getElementById('metric-version-sub').textContent =
+          `App v${health.app_version || '0.1.0'} · SHA ${String(health.git_sha || 'dev').slice(0, 7)}`;
+
+        const disk = health.disk || {};
+        document.getElementById('metric-disk').textContent =
+          `${disk.free_gb ?? '?'} GB trống`;
+        document.getElementById('metric-disk-sub').textContent =
+          `Đã dùng ${disk.used_gb ?? '?'} / ${disk.total_gb ?? '?'} GB (${disk.used_percent ?? '?'}%)`;
+
+        const subjects = subjectsData.subjects || [];
+        document.getElementById('subjects-count').textContent = `${subjects.length} môn`;
+
+        if (subjects.length === 0) {
+          subjectsContainer.innerHTML = '<div class="skeleton">Chưa có môn học nào trong cơ sở dữ liệu.</div>';
+          return;
+        }
+
+        subjectsContainer.innerHTML = subjects.map((s) => {
+          const total = s.total_assignments || 0;
+          const done = s.completed_assignments || 0;
+          const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+          const color = /^#[0-9a-fA-F]{3,8}$/.test(s.accent_color || '') ? s.accent_color : '#2563eb';
+
+          const assignmentsHtml = (s.assignments || []).map((a) => {
+            const st = a.status || 'pending';
+            const stLabel = STATUS_LABELS[st] || st;
+            const kindLabel = KIND_LABELS[a.kind] || a.kind || 'Bài tập';
+            const scoreStr = a.score !== null && a.score !== undefined
+              ? ` · Điểm: ${a.score}/${a.max_score ?? 10}`
+              : '';
+            return `
+              <li class="assignment-item">
+                <div class="assignment-row">
+                  <span class="assignment-title">${escapeHtml(a.title)}</span>
+                  <span class="chip chip-${escapeHtml(st)}">${escapeHtml(stLabel)}</span>
+                </div>
+                <div class="assignment-sub">
+                  <span>${escapeHtml(kindLabel)}</span>
+                  <span>Hạn: ${escapeHtml(formatDate(a.due_at))}${escapeHtml(scoreStr)}</span>
+                </div>
+              </li>
+            `;
+          }).join('');
+
+          return `
+            <article class="subject-card">
+              <div class="accent-bar" style="background:${color}"></div>
+              <div class="subject-body">
+                <div class="subject-top">
+                  <span class="code-chip" style="background:${color}">${escapeHtml(s.code)}</span>
+                  <span class="semester">${escapeHtml(s.semester)}</span>
+                </div>
+                <h3 class="subject-name">${escapeHtml(s.name)}</h3>
+                <p class="subject-desc">${escapeHtml(s.description)}</p>
+                <div class="subject-meta">
+                  <span>GV: ${escapeHtml(s.instructor || 'Chưa cập nhật')}</span>
+                  <span><strong>${done}/${total}</strong> hoàn thành (${pct}%)</span>
+                </div>
+                <div class="progress-track" aria-label="Tiến độ ${pct}%">
+                  <div class="progress-fill" style="width:${pct}%;background:${color}"></div>
+                </div>
+                <details class="assignments">
+                  <summary>
+                    <span>Danh sách bài tập (${total})</span>
+                    <span>Xem ▾</span>
+                  </summary>
+                  <ul class="assignment-list">${assignmentsHtml}</ul>
+                </details>
+              </div>
+            </article>
+          `;
+        }).join('');
+      } catch (err) {
+        pill.className = 'status-pill err';
+        healthText.textContent = 'Mất kết nối';
+        errorBanner.textContent = `Không thể kết nối API (${err.message}). Vui lòng kiểm tra container lms-hub.`;
+        errorBanner.style.display = 'block';
+        subjectsContainer.innerHTML = '<div class="skeleton">Không tải được danh sách môn học.</div>';
+      }
+    }
+
+    document.getElementById('refresh-btn').addEventListener('click', loadDashboard);
+    loadDashboard();
+  </script>
+</body>
+</html>

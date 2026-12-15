@@ -1,0 +1,12 @@
+.git
+.github
+.gitignore
+.env
+.env.*
+data/
+scripts/
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+README.md

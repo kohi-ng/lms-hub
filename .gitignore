@@ -1,0 +1,19 @@
+# Local runtime data & SQLite WAL files
+data/*.db
+data/*.db-wal
+data/*.db-shm
+data/uploads/*
+!data/.gitkeep
+!data/uploads/.gitkeep
+
+# Local environment secrets
+.env
+.env.local
+
+# Python / OS artifacts
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.DS_Store
