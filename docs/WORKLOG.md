@@ -133,3 +133,33 @@ Nhánh phát triển: `feat/lms-v2` (tách từ commit gốc `854b9a4` trên `ma
 - **Kiểm chứng**:
   - Kiểm tra tự động 18 tệp UI + `backend/export.py`: 0 emoji, 0 URL CDN, 0 đường dẫn tuyệt đối trong `index.html`, toàn bộ đồ thị ES module import hợp lệ.
   - Thử phục vụ 28 đường dẫn tĩnh/vendor qua FastAPI với cả `/` và `/lms/`: tất cả `200 OK`.
+
+---
+
+## Phase 6: Kiểm chứng đầu-cuối (E2E), tài nguyên và khôi phục sạch (2026-12-15)
+
+1. **`pytest -q` lần cuối**:
+   - `38 passed, 1 warning in 2.51s` (0 failed, 0 skipped).
+2. **E2E trên container `lms-hub-dev` (`http://127.0.0.1:8201` + Tailscale `/lms`)**:
+   - `GET /api/health` & `GET /lms/api/health`: `200 OK`, `db_ok=true`, `drive_writable=true` — **PASS**.
+   - Tailscale Serve (`https://vps-las-vegas.tailb2e7d8.ts.net`): `/lms`, `/lms/`, `/lms/api/health`, `/lms/css/tokens.css`, `/lms/css/base.css`, `/lms/js/app.js`, `/lms/vendor/katex/katex.min.css` đều `200 OK` — **PASS**.
+   - `POST /api/sync/courses`: nạp `CHEM201_HoaPhanTich` (1 môn, 1 bài, 2 câu, 0 lỗi) — **PASS**.
+   - CLI trong container (`docker exec lms-hub-dev python scripts/import_courses.py --dry-run`): `1 môn, 1 bài, 2 câu, 2 tài nguyên, 0 lỗi, 0 cảnh báo, 2 ms` — **PASS**.
+   - `GET /api/subjects` & `GET /api/lessons/CHEM201/L01`: 0 khóa nhạy cảm bị rò rỉ — **PASS**.
+   - `POST /api/attempts` (`practice`) -> `POST .../answers/Q01/check` (`choice_key="B"`, `score=2.0`) — **PASS**.
+   - `PUT .../answers/Q02` + `POST .../answers/Q02/attachments` (`Q02_p1.png`) — **PASS**.
+   - `POST .../submit`: xuất đúng `submissions/CHEM201/L01_Can_bang_axit_-_bazo_va_tinh_pH_dung_dich_20261215_1622.md` (không chứa MCQ/`correct_key`) và di chuyển ảnh sang `*_attachments/Q02_p1.png` — **PASS**.
+   - `POST .../review` (JSON chấm cho Q02): chốt `graded` `9.5/10`, ghi `reviews/CHEM201/...review.json`, cập nhật `v_lesson_progress` (`completed`, `best_score=9.5`) và `v_subject_stats` (`completed_lessons=1`, `avg_score_pct=95.0`) — **PASS**.
+3. **Thử quyền ghi thật vào `~/drive-vegas/lms-data` trong container `lms-hub:dev`**:
+   - **LỖI (đúng dự đoán)**: `docker: Error response from daemon: invalid mount config for type "bind": stat /home/charliekhoinguyen/drive-vegas/lms-data: permission denied` (do `/etc/fuse.conf` chưa bỏ `#user_allow_other` và `rclone-drive-vegas.service` chưa có `--allow-other`). Không ghi gì vào Drive thật.
+4. **Thử migration trên bản sao `data/lms.db` thật trong container `lms-hub:dev`**:
+   - Trước: `subjects=4`, `assignments=8`, `schema_meta=2`.
+   - Sau: tạo backup `lms.db.pre-migrate-20261215_092309`, `subjects` v2 gồm `['KTCT', 'CSDL', 'TAHT', 'PLDC']`, giữ nguyên `legacy_subjects=4` và `legacy_assignments=8`, `PRAGMA foreign_key_check=[]` — **PASS**.
+5. **Tài nguyên đo thật**:
+   - `docker stats --no-stream lms-hub-dev`: CPU `0.17%`, RAM `39.14MiB / 768MiB (5.10%)`.
+   - Kích thước image `lms-hub:dev`: `277MB`.
+   - Kích thước `frontend/vendor/`: `676K`.
+6. **Khôi phục & dọn dẹp**:
+   - Đã dừng/xóa `lms-hub-dev`, xóa image `lms-hub:dev`, dọn sạch `data-dev/`, `drive_data_dev/`, `/tmp/lms-migrate-verify`, `/tmp/lms-backup-*.db`.
+   - Đã khởi động lại container production `lms-hub` (`ghcr.io/local/lms-hub:latest`), `GET http://127.0.0.1:8201/api/health` trả `200 OK` với dữ liệu gốc `subjects_count: 4, assignments_count: 8` nguyên vẹn.
+   - Đã xác nhận `.github/workflows/build-ghcr.yml`, `scripts/deploy.sh`, `scripts/backup-data.sh` không bị thay đổi.
