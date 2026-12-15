@@ -1,0 +1,200 @@
+import { api, resolveRelUrl } from '../api.js';
+import { icon } from '../icons.js';
+import { escapeHtml, renderSafeMarkdown } from '../md.js';
+import { formatScore, safeHexColor } from '../state.js';
+
+const STATUS_META = {
+  not_started: { label: 'Chưa làm', cls: '' },
+  in_progress: { label: 'Đang làm', cls: 'chip-accent' },
+  awaiting_review: { label: 'Chờ chấm', cls: 'chip-warn' },
+  completed: { label: 'Hoàn thành', cls: 'chip-ok' },
+};
+
+export function openResourcePreviewModal(res) {
+  const backdrop = document.createElement('div');
+  backdrop.className = 'modal-backdrop';
+  const fileUrl = resolveRelUrl(res.url);
+
+  backdrop.innerHTML = `
+    <div class="modal-card stack" role="dialog" aria-modal="true" style="max-width:820px">
+      <div class="row-between">
+        <div>
+          <strong>${escapeHtml(res.title)}</strong>
+          <div class="small muted mono">${escapeHtml(res.rel_path)}</div>
+        </div>
+        <div class="row">
+          <a class="btn btn-sm" href="${escapeHtml(fileUrl)}" target="_blank" rel="noopener">${icon('external')} Mở tab mới</a>
+          <button class="btn btn-sm" id="close-res-modal" type="button">${icon('x')}</button>
+        </div>
+      </div>
+      <div id="res-preview-body" class="md-body">Đang tải nội dung...</div>
+    </div>
+  `;
+
+  document.body.appendChild(backdrop);
+  const close = () => backdrop.remove();
+  backdrop.querySelector('#close-res-modal')?.addEventListener('click', close);
+  backdrop.addEventListener('click', (e) => {
+    if (e.target === backdrop) close();
+  });
+
+  const bodyEl = backdrop.querySelector('#res-preview-body');
+  if (res.kind === 'markdown') {
+    api
+      .fetchTextFile(res.url)
+      .then((text) => renderSafeMarkdown(bodyEl, text))
+      .catch((err) => {
+        bodyEl.innerHTML = `<div class="alert alert-err">${escapeHtml(err.message)}</div>`;
+      });
+  } else if (res.kind === 'image') {
+    bodyEl.innerHTML = `<img src="${escapeHtml(fileUrl)}" alt="${escapeHtml(res.title)}" style="border-radius:8px" />`;
+  } else if (res.kind === 'pdf') {
+    bodyEl.innerHTML = `
+      <p class="small muted">Nhấn "Mở tab mới" để xem PDF toàn màn hình trên điện thoại.</p>
+      <object data="${escapeHtml(fileUrl)}" type="application/pdf" style="width:100%;height:65dvh;border:1px solid var(--border);border-radius:8px">
+        <a class="btn btn-primary" href="${escapeHtml(fileUrl)}" target="_blank" rel="noopener">Tải / Mở PDF</a>
+      </object>
+    `;
+  } else {
+    bodyEl.innerHTML = `<a class="btn btn-primary" href="${escapeHtml(fileUrl)}" target="_blank" rel="noopener">${icon('download')} Tải xuống tệp</a>`;
+  }
+}
+
+export async function renderSubject(container, { subjectId }) {
+  container.innerHTML = `<div class="loading-screen">Đang tải thông tin môn học...</div>`;
+
+  let data;
+  try {
+    data = await api.subjectDetail(subjectId);
+  } catch (err) {
+    container.innerHTML = `
+      <div class="alert alert-err stack">
+        <div>${escapeHtml(err.message)}</div>
+        <div class="row">
+          <button class="btn" id="retry-subj-btn" type="button">Thử lại</button>
+          <a class="btn btn-ghost" href="#/">Về trang chủ</a>
+        </div>
+      </div>
+    `;
+    container.querySelector('#retry-subj-btn')?.addEventListener('click', () => renderSubject(container, { subjectId }));
+    return;
+  }
+
+  const subject = data.subject;
+  const lessons = data.lessons || [];
+  const globalLib = data.library?.global || [];
+  const subjectLib = data.library?.subject || [];
+  const color = safeHexColor(subject.color);
+  let activeTab = 'lessons';
+
+  function draw() {
+    const lessonsHtml =
+      lessons.length === 0
+        ? `<div class="card empty-state">Môn học này chưa có bài học nào được import từ courses/.</div>`
+        : `<div class="stack-sm">
+            ${lessons
+              .map((l) => {
+                const st = STATUS_META[l.display_status] || STATUS_META.not_started;
+                const scoreText =
+                  l.progress.best_score !== null && l.progress.best_score !== undefined
+                    ? `Điểm tốt nhất: ${formatScore(l.progress.best_score, l.progress.max_score)}`
+                    : `Tối đa ${formatScore(l.progress.max_score)} điểm`;
+                return `
+                  <a class="lesson-item" href="#/subjects/${encodeURIComponent(subject.id)}/${encodeURIComponent(l.code)}">
+                    <div style="min-width:0;flex:1">
+                      <div class="row-wrap">
+                        <span class="chip">${escapeHtml(l.code)}</span>
+                        <strong>${escapeHtml(l.title)}</strong>
+                      </div>
+                      ${l.summary ? `<div class="small muted" style="margin-top:4px">${escapeHtml(l.summary)}</div>` : ''}
+                      <div class="small muted" style="margin-top:6px">
+                        ${l.questions_count} câu · ${escapeHtml(scoreText)} · ${l.progress.attempts_count} lượt
+                      </div>
+                    </div>
+                    <span class="chip ${st.cls}">${st.label}</span>
+                  </a>
+                `;
+              })
+              .join('')}
+          </div>`;
+
+    const renderResList = (title, items) => {
+      if (items.length === 0) {
+        return `<div class="card small muted">${escapeHtml(title)}: chưa có tài liệu.</div>`;
+      }
+      return `
+        <div class="card stack-sm">
+          <h3 class="section-title" style="margin:0">${escapeHtml(title)}</h3>
+          ${items
+            .map(
+              (r, idx) => `
+              <div class="row-between" style="padding:8px 0;border-top:1px solid var(--border)">
+                <div style="min-width:0">
+                  <div><strong>${escapeHtml(r.title)}</strong></div>
+                  <div class="small muted">${escapeHtml(r.kind.toUpperCase())} · <span class="mono">${escapeHtml(r.rel_path)}</span></div>
+                </div>
+                <button class="btn btn-sm preview-lib-btn" data-scope="${r.scope}" data-idx="${idx}" type="button">${icon('file')} Xem</button>
+              </div>
+            `
+            )
+            .join('')}
+        </div>
+      `;
+    };
+
+    const libraryHtml = `
+      <div class="stack">
+        ${renderResList('Thư viện môn học (Tầng 2)', subjectLib)}
+        ${renderResList('Thư viện dùng chung (Tầng 1)', globalLib)}
+      </div>
+    `;
+
+    container.innerHTML = `
+      <div class="stack">
+        <nav class="breadcrumb" aria-label="Đường dẫn">
+          <a href="#/">Trang chủ</a>
+          <span>/</span>
+          <span>${escapeHtml(subject.id)}</span>
+        </nav>
+
+        <section class="card" style="border-left:4px solid ${color}">
+          <div class="row-between">
+            <div>
+              <span class="chip" style="background:${color};color:#fff">${escapeHtml(subject.id)}</span>
+              <h1 class="page-title" style="margin-top:8px">${escapeHtml(subject.title)}</h1>
+              <p class="page-subtitle">${escapeHtml(subject.description || '')}</p>
+            </div>
+            <div class="stack-sm" style="text-align:right">
+              <span class="chip chip-ok">${subject.completed_lessons}/${subject.total_lessons} bài hoàn thành</span>
+              <span class="small muted">Điểm TB: <strong>${Number(subject.avg_score_pct || 0).toFixed(1)}%</strong></span>
+            </div>
+          </div>
+        </section>
+
+        <div class="tabs" role="tablist">
+          <button class="tab-btn ${activeTab === 'lessons' ? 'active' : ''}" data-tab="lessons" type="button">Danh sách bài (${lessons.length})</button>
+          <button class="tab-btn ${activeTab === 'library' ? 'active' : ''}" data-tab="library" type="button">Thư viện (${subjectLib.length + globalLib.length})</button>
+        </div>
+
+        <div>${activeTab === 'lessons' ? lessonsHtml : libraryHtml}</div>
+      </div>
+    `;
+
+    container.querySelectorAll('.tab-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        activeTab = btn.dataset.tab;
+        draw();
+      });
+    });
+
+    container.querySelectorAll('.preview-lib-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const list = btn.dataset.scope === 'global' ? globalLib : subjectLib;
+        const item = list[Number(btn.dataset.idx)];
+        if (item) openResourcePreviewModal(item);
+      });
+    });
+  }
+
+  draw();
+}

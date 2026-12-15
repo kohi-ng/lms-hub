@@ -118,3 +118,18 @@ Nhánh phát triển: `feat/lms-v2` (tách từ commit gốc `854b9a4` trên `ma
 - **Môi trường**: `.venv` trên host (không nằm trong Docker image), dùng `tmp_path` độc lập cho từng test.
 - **Kết quả chạy thật (`.venv/bin/pytest -q`)**:
   - `38 passed, 1 warning in 2.44s` (0 failed, 0 skipped).
+
+---
+
+## Phase 5: Giao diện mobile-first thuần HTML/CSS/JS (2026-12-15)
+
+- **Thư viện vendor cục bộ (`frontend/vendor/`, tổng 672 KB)**:
+  - `marked@15.0.6` (`marked.min.js`), `DOMPurify@3.2.4` (`purify.min.js`), `KaTeX@0.16.11` (`katex.min.js`, `katex.min.css` chỉ giữ 20 font `.woff2`, `auto-render.min.js`), ghi phiên bản/nguồn/SHA-256 trong `frontend/vendor/README.md`.
+- **Kiến trúc frontend**:
+  - `frontend/index.html`: chèn `<base href>` đồng bộ đầu `<head>` cho subpath `/lms` và `/lms/`, chỉ dùng đường dẫn tương đối, không CDN.
+  - `frontend/css/tokens.css`, `frontend/css/base.css`: Dark (`#202126`, `#25262c`, `#477de8`, `#3fb27f`, `#e0a43a`, `#e5534b`) và Light dịu mắt; mobile-first 1 cột, `100dvh`, vùng chạm >= 44px, input >= 16px, thanh hành động cố định đáy tôn trọng `safe-area-inset-bottom`, chế độ 2 cột kéo thả thanh chia ở `>= 1000px`.
+  - `frontend/js/{app,api,router,state,md,icons}.js`: hash router, pipeline Markdown -> DOMPurify -> khôi phục KaTeX có HTML-escape chống XSS, lưu nháp `localStorage` trong `try/catch` + `beforeunload`, icon SVG inline (0 emoji).
+  - Đủ 8 màn hình trong `frontend/js/views/`: `home.js`, `subject.js`, `lesson.js`, `attempt.js`, `review.js`, `result.js`, `sync.js`, `settings.js`.
+- **Kiểm chứng**:
+  - Kiểm tra tự động 18 tệp UI + `backend/export.py`: 0 emoji, 0 URL CDN, 0 đường dẫn tuyệt đối trong `index.html`, toàn bộ đồ thị ES module import hợp lệ.
+  - Thử phục vụ 28 đường dẫn tĩnh/vendor qua FastAPI với cả `/` và `/lms/`: tất cả `200 OK`.
