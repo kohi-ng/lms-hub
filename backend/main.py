@@ -1,17 +1,71 @@
-"""FastAPI entrypoint for lms-hub."""
+"""FastAPI entrypoint for lms-hub v2."""
 
 from __future__ import annotations
 
 import shutil
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, File, Query, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
+from starlette.types import ASGIApp, Receive, Scope, Send
 
-from backend.config import APP_NAME, APP_VERSION, DB_PATH, FRONTEND_DIR, GIT_SHA, IMAGE_TAG
-from backend.db import check_db_health, get_subject_by_code, init_db, list_subjects
+from backend.config import get_settings
+from backend.db import check_db_health, check_drive_writable, init_db, list_subjects
+from backend.errors import ApiError, register_error_handlers
+from backend.files import resolve_safe_file
+from backend.importer import import_courses
+from backend.schemas import (
+    CheckAnswerRequest,
+    CreateAttemptRequest,
+    ReviewAttemptRequest,
+    SaveAnswerRequest,
+    StudentLessonResponse,
+    SubmitAttemptRequest,
+)
+from backend.service import (
+    check_mcq_answer,
+    create_or_resume_attempt,
+    delete_attachment,
+    get_attempt_detail,
+    get_attempt_package,
+    get_continue_attempt,
+    get_lesson_history,
+    get_student_lesson,
+    get_subject_detail,
+    get_sync_logs,
+    import_review,
+    list_library,
+    retry_export,
+    save_answer,
+    scan_reviews_dir,
+    submit_attempt,
+    upload_attachment,
+)
+
+
+class StripPrefixMiddleware:
+    """ASGI middleware stripping optional /lms subpath prefix so routes work with or without it."""
+
+    def __init__(self, app: ASGIApp, prefix: str = "/lms") -> None:
+        self.app = app
+        self.prefix = prefix.rstrip("/")
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] in ("http", "websocket"):
+            path: str = scope.get("path", "")
+            if path == self.prefix or path.startswith(self.prefix + "/"):
+                new_path = path[len(self.prefix) :] or "/"
+                scope = dict(scope)
+                scope["path"] = new_path
+                raw_path = scope.get("raw_path")
+                if isinstance(raw_path, (bytes, bytearray)):
+                    prefix_bytes = self.prefix.encode("latin-1")
+                    if raw_path == prefix_bytes or raw_path.startswith(prefix_bytes + b"/"):
+                        scope["raw_path"] = raw_path[len(prefix_bytes) :] or b"/"
+        await self.app(scope, receive, send)
 
 
 @asynccontextmanager
@@ -20,21 +74,13 @@ async def lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(
-    title="LMS Hub API",
-    version=APP_VERSION,
-    description="Multi-subject learning & homework hub backend (FastAPI + SQLite WAL).",
-    lifespan=lifespan,
-)
-
-
-def _disk_metrics() -> dict[str, Any]:
-    target = DB_PATH.parent if DB_PATH.parent.exists() else DB_PATH.anchor
+def _disk_metrics(db_path: Path) -> dict[str, Any]:
+    target = db_path.parent if db_path.parent.exists() else Path(db_path.anchor or "/")
     usage = shutil.disk_usage(target)
     gb = 1024**3
     used_percent = round((usage.used / usage.total) * 100, 1) if usage.total else 0.0
     return {
-        "path": str(DB_PATH.parent),
+        "path": str(db_path.parent),
         "total_gb": round(usage.total / gb, 2),
         "used_gb": round(usage.used / gb, 2),
         "free_gb": round(usage.free / gb, 2),
@@ -42,62 +88,222 @@ def _disk_metrics() -> dict[str, Any]:
     }
 
 
-@app.get("/api/health")
-def api_health() -> JSONResponse:
-    now_utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    disk = _disk_metrics()
-    try:
-        db_info = check_db_health()
-        payload = {
-            "status": "ok",
-            "service": APP_NAME,
-            "timestamp_utc": now_utc,
-            "app_version": APP_VERSION,
-            "image_version": IMAGE_TAG,
-            "git_sha": GIT_SHA,
-            "database": db_info,
-            "disk": disk,
-        }
-        return JSONResponse(status_code=200, content=payload)
-    except Exception as exc:  # pragma: no cover
-        payload = {
-            "status": "error",
-            "service": APP_NAME,
-            "timestamp_utc": now_utc,
-            "app_version": APP_VERSION,
-            "image_version": IMAGE_TAG,
-            "git_sha": GIT_SHA,
-            "database": {
+def create_app() -> FastAPI:
+    settings = get_settings()
+    fastapi_app = FastAPI(
+        title="LMS Hub API",
+        version=settings.app_version,
+        description="Multi-subject learning & homework hub backend (FastAPI + SQLite WAL).",
+        docs_url="/api/docs",
+        openapi_url="/api/openapi.json",
+        redoc_url=None,
+        lifespan=lifespan,
+    )
+    register_error_handlers(fastapi_app)
+    fastapi_app.add_middleware(StripPrefixMiddleware, prefix="/lms")
+
+    @fastapi_app.get("/api/health")
+    def api_health() -> JSONResponse:
+        cfg = get_settings()
+        now_utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        disk = _disk_metrics(cfg.db_path)
+        drive_writable = check_drive_writable(cfg.drive_dir)
+        try:
+            db_info = check_db_health(cfg.db_path)
+            payload = {
+                "status": "ok",
+                "db_ok": True,
+                "drive_writable": drive_writable,
+                "version": cfg.app_version,
+                "service": cfg.app_name,
+                "timestamp_utc": now_utc,
+                "app_version": cfg.app_version,
+                "image_version": cfg.image_tag,
+                "git_sha": cfg.git_sha,
+                "database": db_info,
+                "disk": disk,
+            }
+            return JSONResponse(status_code=200, content=payload)
+        except Exception as exc:  # pragma: no cover
+            payload = {
                 "status": "error",
-                "path": str(DB_PATH),
-                "detail": str(exc),
-            },
-            "disk": disk,
+                "db_ok": False,
+                "drive_writable": drive_writable,
+                "version": cfg.app_version,
+                "service": cfg.app_name,
+                "timestamp_utc": now_utc,
+                "app_version": cfg.app_version,
+                "image_version": cfg.image_tag,
+                "git_sha": cfg.git_sha,
+                "database": {
+                    "status": "error",
+                    "path": str(cfg.db_path),
+                    "detail": str(exc),
+                },
+                "disk": disk,
+            }
+            return JSONResponse(status_code=503, content=payload)
+
+    @fastapi_app.get("/api/subjects")
+    def api_subjects(include_inactive: bool = Query(default=False)) -> dict[str, Any]:
+        items = list_subjects(active_only=not include_inactive)
+        return {
+            "count": len(items),
+            "subjects": items,
+            "continue_attempt": get_continue_attempt(),
         }
-        return JSONResponse(status_code=503, content=payload)
+
+    @fastapi_app.get("/api/subjects/{subject_id}")
+    def api_subject_detail(subject_id: str) -> dict[str, Any]:
+        return get_subject_detail(subject_id)
+
+    @fastapi_app.get("/api/lessons/{subject_id}/{code}", response_model=StudentLessonResponse)
+    def api_lesson_detail(subject_id: str, code: str) -> StudentLessonResponse:
+        return get_student_lesson(subject_id, code)
+
+    @fastapi_app.get("/api/lessons/{subject_id}/{code}/history")
+    def api_lesson_history(subject_id: str, code: str) -> dict[str, Any]:
+        return get_lesson_history(subject_id, code)
+
+    @fastapi_app.post("/api/attempts")
+    def api_create_attempt(body: CreateAttemptRequest) -> dict[str, Any]:
+        return create_or_resume_attempt(
+            lesson_key=body.lesson_key,
+            mode=body.mode,
+            time_limit_sec=body.time_limit_sec,
+            force_new=body.force_new,
+        )
+
+    @fastapi_app.get("/api/attempts/{attempt_id}")
+    def api_get_attempt(attempt_id: int) -> dict[str, Any]:
+        return get_attempt_detail(attempt_id)
+
+    @fastapi_app.put("/api/attempts/{attempt_id}/answers/{qid}")
+    def api_save_answer(attempt_id: int, qid: str, body: SaveAnswerRequest) -> dict[str, Any]:
+        return save_answer(
+            attempt_id=attempt_id,
+            qid=qid,
+            choice_key=body.choice_key,
+            text_answer=body.text_answer,
+            elapsed_sec=body.elapsed_sec,
+        )
+
+    @fastapi_app.post("/api/attempts/{attempt_id}/answers/{qid}/check")
+    def api_check_answer(
+        attempt_id: int,
+        qid: str,
+        body: CheckAnswerRequest | None = None,
+    ) -> dict[str, Any]:
+        return check_mcq_answer(
+            attempt_id=attempt_id,
+            qid=qid,
+            choice_key=body.choice_key if body else None,
+        )
+
+    @fastapi_app.post("/api/attempts/{attempt_id}/answers/{qid}/attachments")
+    def api_upload_attachment(
+        attempt_id: int,
+        qid: str,
+        file: UploadFile = File(...),
+    ) -> dict[str, Any]:
+        try:
+            return upload_attachment(
+                attempt_id=attempt_id,
+                qid=qid,
+                file_stream=file.file,
+            )
+        finally:
+            file.file.close()
+
+    @fastapi_app.delete("/api/attachments/{attachment_id}")
+    def api_delete_attachment(attachment_id: int) -> dict[str, Any]:
+        return delete_attachment(attachment_id)
+
+    @fastapi_app.post("/api/attempts/{attempt_id}/submit")
+    def api_submit_attempt(
+        attempt_id: int,
+        body: SubmitAttemptRequest | None = None,
+    ) -> dict[str, Any]:
+        return submit_attempt(
+            attempt_id=attempt_id,
+            elapsed_sec=body.elapsed_sec if body else None,
+        )
+
+    @fastapi_app.get("/api/attempts/{attempt_id}/package")
+    def api_get_package(attempt_id: int) -> dict[str, Any]:
+        return get_attempt_package(attempt_id)
+
+    @fastapi_app.post("/api/attempts/{attempt_id}/export/retry")
+    def api_retry_export(attempt_id: int) -> dict[str, Any]:
+        return retry_export(attempt_id)
+
+    @fastapi_app.post("/api/attempts/{attempt_id}/review")
+    def api_review_attempt(attempt_id: int, body: ReviewAttemptRequest) -> dict[str, Any]:
+        return import_review(
+            attempt_id=attempt_id,
+            mode=body.mode,
+            raw_text=body.raw_text,
+            manual=body.manual,
+            source="paste",
+        )
+
+    @fastapi_app.post("/api/sync/courses")
+    def api_sync_courses() -> dict[str, Any]:
+        return import_courses()
+
+    @fastapi_app.post("/api/sync/reviews")
+    def api_sync_reviews() -> dict[str, Any]:
+        return scan_reviews_dir()
+
+    @fastapi_app.get("/api/sync/logs")
+    def api_sync_logs(limit: int = Query(default=100, ge=1, le=500)) -> dict[str, Any]:
+        return {"logs": get_sync_logs(limit=limit)}
+
+    @fastapi_app.get("/api/library")
+    def api_library(
+        scope: str | None = Query(default=None),
+        subject_id: str | None = Query(default=None),
+        lesson_code: str | None = Query(default=None),
+    ) -> dict[str, Any]:
+        return {
+            "resources": list_library(
+                scope=scope,
+                subject_id=subject_id,
+                lesson_code=lesson_code,
+            )
+        }
+
+    @fastapi_app.get("/api/files/{rel_path:path}")
+    def api_get_file(rel_path: str) -> FileResponse:
+        cfg = get_settings()
+        resolved, media_type, headers = resolve_safe_file(cfg.drive_dir, rel_path)
+        return FileResponse(resolved, media_type=media_type, headers=headers)
+
+    # Static frontend serving (index + assets under frontend/)
+    @fastapi_app.get("/", include_in_schema=False)
+    @fastapi_app.get("/index.html", include_in_schema=False)
+    def serve_index() -> FileResponse:
+        index_path = get_settings().frontend_dir / "index.html"
+        if not index_path.is_file():
+            raise ApiError("NOT_FOUND", "Không tìm thấy tệp giao diện index.html.", status_code=404)
+        return FileResponse(index_path, headers={"Cache-Control": "no-cache"})
+
+    @fastapi_app.get("/{asset_path:path}", include_in_schema=False)
+    def serve_frontend_asset(asset_path: str) -> FileResponse:
+        if asset_path == "api" or asset_path.startswith("api/"):
+            raise ApiError("NOT_FOUND", f"Không tìm thấy endpoint '/{asset_path}'.", status_code=404)
+        if not asset_path or "\x00" in asset_path or "\\" in asset_path:
+            raise ApiError("NOT_FOUND", "Không tìm thấy tài nguyên.", status_code=404)
+
+        frontend_root = get_settings().frontend_dir.resolve()
+        candidate = (frontend_root / asset_path).resolve()
+        if not candidate.is_relative_to(frontend_root) or not candidate.is_file():
+            raise ApiError("NOT_FOUND", "Không tìm thấy tài nguyên tĩnh.", status_code=404)
+
+        cache_ctrl = "public, max-age=86400" if asset_path.startswith("vendor/") else "no-cache"
+        return FileResponse(candidate, headers={"Cache-Control": cache_ctrl})
+
+    return fastapi_app
 
 
-@app.get("/api/subjects")
-def api_subjects(status: str | None = Query(default=None)) -> dict[str, Any]:
-    items = list_subjects(status=status)
-    return {
-        "count": len(items),
-        "subjects": items,
-    }
-
-
-@app.get("/api/subjects/{code}")
-def api_subject_detail(code: str) -> dict[str, Any]:
-    item = get_subject_by_code(code)
-    if item is None:
-        raise HTTPException(status_code=404, detail=f"Subject '{code}' not found")
-    return item
-
-
-@app.get("/", include_in_schema=False)
-@app.get("/index.html", include_in_schema=False)
-def serve_index() -> FileResponse:
-    index_path = FRONTEND_DIR / "index.html"
-    if not index_path.is_file():
-        raise HTTPException(status_code=404, detail="Frontend index.html not found")
-    return FileResponse(index_path, headers={"Cache-Control": "no-cache"})
+app = create_app()

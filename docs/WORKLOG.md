@@ -94,3 +94,18 @@ Nhánh phát triển: `feat/lms-v2` (tách từ commit gốc `854b9a4` trên `ma
 - **Kiểm chứng**:
   - CLI `--dry-run` và áp dụng thật trên dữ liệu mẫu: `1 môn, 1 bài, 2 câu, 2 tài nguyên, 0 lỗi, 0 cảnh báo`.
   - Thử 5 bài cố tình lỗi (rubric lệch, `qid` trùng, `correct_key` sai, sai tiền tố thư mục, JSON hỏng): chỉ bỏ riêng 5 bài lỗi, ghi 5 dòng `sync_logs`, bài `L01` và tiến độ `completed (best_score=8.5)` vẫn nguyên vẹn.
+
+---
+
+## Phase 3: API, chấm điểm, xuất Markdown, tệp đính kèm và `docs/API.md` (2026-12-15)
+
+- **Các module đã tạo/cập nhật**:
+  - `backend/errors.py`: chuẩn hóa phản hồi lỗi `{"error": {"code", "message"}}` (`NOT_FOUND`, `INVALID_INPUT`, `IMPORT_INVALID`, `CONFLICT`, `INTERNAL`).
+  - `backend/grading.py`: hàm thuần không đụng DB (`round_quarter` half-up khớp JS, `grade_mcq`, `compute_lesson_progress`, `compute_subject_stats`, `extract_json`, `validate_and_normalize_review`).
+  - `backend/export.py`: `sanitize_slug` bỏ dấu tiếng Việt, `make_safe_fence` chống prompt-injection vượt mọi dãy backtick, xuất gói Markdown tự chứa không MCQ/không emoji, ghi nguyên tử có fallback FUSE, ghi `reviews/<MaMon>/<stem>.review.json`.
+  - `backend/files.py`: kiểm tra magic bytes PNG/JPEG/WebP, giới hạn 8 MB và 6 ảnh/câu; `resolve_safe_file` chặn `..`, đường dẫn tuyệt đối, symlink ra ngoài gốc cho phép, danh sách trắng đuôi tệp, kèm `Content-Security-Policy: sandbox` cho SVG.
+  - `backend/schemas.py`: response model danh sách trắng tuyệt đối cho học sinh (`StudentLessonResponse`, `StudentQuestion`, `StudentOption`).
+  - `backend/service.py`: vòng đời lượt làm (`BEGIN IMMEDIATE`), tự lưu, `check` MCQ tức thì ở `practice`, đính kèm ảnh & di chuyển sang `*_attachments/` khi nộp, nộp bài chịu lỗi mount (`exports.failed` + `retry`), nhập chấm JSON/manual idempotent, quét `reviews/` đổi tên `.imported.json`.
+  - `backend/main.py`: ASGI `StripPrefixMiddleware("/lms")`, đủ 20 endpoint REST + `/api/docs` + phục vụ tĩnh `frontend/`.
+  - `docs/API.md`: đóng băng hợp đồng API cho toàn bộ 20 endpoint.
+- **Kiểm chứng**: smoke-test `.venv` xác nhận đủ 20 đường dẫn trong `/api/openapi.json`, `/api/health`, `/lms/api/health`, `/api/docs` đều trả `200 OK`.
