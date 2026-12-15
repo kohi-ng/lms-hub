@@ -40,6 +40,7 @@ WORKDIR /app
 COPY --from=builder /opt/venv /opt/venv
 COPY backend ./backend
 COPY frontend ./frontend
+COPY scripts/import_courses.py ./scripts/import_courses.py
 
 RUN mkdir -p /app/data/uploads /app/drive_data /app/scripts \
     && chown -R appuser:appgroup /app

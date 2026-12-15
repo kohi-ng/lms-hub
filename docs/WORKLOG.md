@@ -82,3 +82,15 @@ Nhánh phát triển: `feat/lms-v2` (tách từ commit gốc `854b9a4` trên `ma
   - `docker compose config --quiet` -> OK; `docker compose -f docker-compose.yml -f docker-compose.dev.yml config` -> xác nhận `!override` hoạt động đúng.
   - Thử `init_db()` trên DB trống (2 lần) -> tạo đủ 14 bảng + 2 view, lần 2 no-op.
   - Thử `init_db()` trên bản sao `/tmp/lms-backup-20261215_090522.db` -> tạo `.pre-migrate-*`, di cư 4 môn, giữ nguyên 8 dòng `legacy_assignments`, `PRAGMA foreign_key_check` sạch.
+
+---
+
+## Phase 2: Importer học liệu, kiểm tra, CLI và dữ liệu mẫu (2026-12-15)
+
+- **Đã tạo/cập nhật**:
+  - `backend/importer.py`: port đầy đủ quy tắc kiểm tra `Validator.gs` (`schema_version` 1.0/1.1/1.2, tự nâng cấp v1.0, hỗ trợ `type: "lab"` + `template_md`, kiểm khớp tiền tố thư mục, rubric sum, `qid` trùng, phân mức `error`/`warning`), upsert bảo toàn tiến độ, `content_hash` bài và câu hỏi, quét thư viện 3 tầng (`global`/`subject`/`lesson`), `active=0` khi bài/môn/câu biến mất khỏi đĩa.
+  - `scripts/import_courses.py`: CLI gọi trực tiếp `backend.importer.import_courses` (`--drive-dir`, `--db-path`, `--dry-run`), đã bổ sung `COPY scripts/import_courses.py` vào `Dockerfile`.
+  - `docs/sample_courses/CHEM201_HoaPhanTich/`: `subject.json`, `L01_CanBangAxitBazo/lesson.json` (1 MCQ + 1 constructed theo `MASTER_SPEC.md` 5.2), `lecture.md` (KaTeX), `materials/bang_hang_so.md`.
+- **Kiểm chứng**:
+  - CLI `--dry-run` và áp dụng thật trên dữ liệu mẫu: `1 môn, 1 bài, 2 câu, 2 tài nguyên, 0 lỗi, 0 cảnh báo`.
+  - Thử 5 bài cố tình lỗi (rubric lệch, `qid` trùng, `correct_key` sai, sai tiền tố thư mục, JSON hỏng): chỉ bỏ riêng 5 bài lỗi, ghi 5 dòng `sync_logs`, bài `L01` và tiến độ `completed (best_score=8.5)` vẫn nguyên vẹn.
