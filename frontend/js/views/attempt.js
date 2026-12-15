@@ -1,5 +1,6 @@
 import { api, resolveRelUrl } from '../api.js';
 import { createQuestionCarousel } from '../components/carousel.js';
+import { createQuestionOverview } from '../components/qoverview.js';
 import { createRefPane } from '../components/refpane.js';
 import { icon } from '../icons.js';
 import { escapeHtml, renderSafeMarkdown } from '../md.js';
@@ -152,10 +153,13 @@ export async function renderAttempt(container, { attemptId }) {
     return cnt;
   }
 
+  let overview = null;
+
   function refreshHeaderAndRail() {
     const progEl = container.querySelector('#attempt-progress-text');
     if (progEl) progEl.textContent = `${countAnswered()}/${questions.length} câu`;
     carousel.syncStates(buildRailItems());
+    overview?.refresh();
   }
 
   function updateSaveBadge() {
@@ -689,6 +693,10 @@ export async function renderAttempt(container, { attemptId }) {
   const carousel = createQuestionCarousel(railMount, {
     items: buildRailItems(),
     initialIndex: 0,
+    overviewButton: {
+      title: 'Tất cả câu hỏi (Alt+Q)',
+      onClick: () => overview?.toggle(),
+    },
     onSelect: async (nextIdx, prevIdx) => {
       if (prevIdx < questions.length && saveState !== 'saved') {
         await flushSave(questions[prevIdx].qid);
@@ -696,13 +704,40 @@ export async function renderAttempt(container, { attemptId }) {
       currentIdx = nextIdx;
       editorMode = 'write';
       renderQuestionPanel(currentIdx, nextIdx - prevIdx);
+      overview?.refresh();
+    },
+  });
+
+  overview = createQuestionOverview({
+    anchorEl: carousel.getOverviewButton(),
+    railEl: carousel.getRailEl(),
+    getModel: () => ({
+      questions,
+      answerMap,
+      currentIdx,
+      mode: attempt.mode,
+      isAnswerDone,
+    }),
+    onSelect: (idx) => {
+      carousel.goTo(idx, true);
+      window.requestAnimationFrame(() => {
+        const ta = panelEl.querySelector('#essay-textarea');
+        if (ta) ta.focus();
+        else carousel.focusActiveItem?.();
+      });
+    },
+    onSubmitJump: () => {
+      carousel.goTo(questions.length, true);
+      window.requestAnimationFrame(() => {
+        panelEl.querySelector('#summary-submit-btn')?.focus();
+      });
     },
   });
 
   function onMcqKeyDown(e) {
     const tag = (e.target?.tagName || '').toLowerCase();
     if (tag === 'textarea' || tag === 'input' || tag === 'select' || e.target?.isContentEditable) return;
-    if (document.querySelector('.wb-overlay')) return;
+    if (document.querySelector('.wb-overlay, .modal-backdrop, .ui3-popover-open')) return;
     if (currentIdx >= questions.length) return;
     const q = questions[currentIdx];
     if (!q || q.type !== 'mcq') return;
@@ -733,6 +768,7 @@ export async function renderAttempt(container, { attemptId }) {
     window.clearInterval(timerInterval);
     if (saveTimer) window.clearTimeout(saveTimer);
     window.removeEventListener('keydown', onMcqKeyDown);
+    overview?.destroy();
     carousel.destroy();
     refPane.destroy();
     setUnsavedChanges(false);

@@ -269,3 +269,14 @@ Nhánh phát triển: `feat/lms-v2` (tách từ commit gốc `854b9a4` trên `ma
   - `.venv/bin/pytest -q`: `50 passed, 1 warning in 7.04s`.
   - `node --test tests/js/*.test.mjs`: `17 passed, 0 failed in 345.15ms`.
 - **Tài liệu đã lưu**: `docs/04-prompt-agy-ui3.md` (bản sao đặc tả v3), `docs/UI3_PLAN.md` (kế hoạch kiến trúc & sở hữu tệp Phase 0–8).
+
+### Phase 1: Nút “Tổng quan câu hỏi” trên thanh chuyển câu
+- **Đã tạo/cập nhật**:
+  - `frontend/js/icons.js`: thêm icon `windowGrid`.
+  - `frontend/js/components/carousel.js`: thêm nút cuối `.q-rail` (`#rail-overview-btn`, ngăn bởi `.q-rail-sep`), xuất `getOverviewButton()`/`getRailEl()`/`focusActiveItem()`, mở rộng bỏ qua phím tắt khi có `.modal-backdrop, .ui3-popover-open`.
+  - `frontend/js/components/qoverview.js`: xuất các hàm thuần `excerptFromPrompt`, `buildOverviewItems` (ẩn `verdict` ở chế độ `exam`), `filterOverviewItems`, `nextGridIndex` và UI portal `createQuestionOverview` (`z-index: 55`, popover máy tính `>= 700px` / bottom sheet `< 700px`, lazy KaTeX lô 6 thẻ + cache, lọc 4 trạng thái, `Alt+Q`, `Esc`, điều hướng mũi tên lưới thẻ, `refresh()` tại chỗ).
+  - `frontend/js/views/attempt.js`, `frontend/css/attempt.css`, `tests/js/qoverview.test.mjs`.
+- **Kiểm chứng**:
+  - `node --check` & vệ sinh (`HYGIENE_OK`, 0 emoji, 0 CDN).
+  - `node --test tests/js/*.test.mjs`: `21 passed, 0 failed in 495.58ms`.
+  - `.venv/bin/pytest -q`: `50 passed, 1 warning in 7.01s`.
