@@ -62,3 +62,23 @@ Nhánh phát triển: `feat/lms-v2` (tách từ commit gốc `854b9a4` trên `ma
 - `docs/01-phan-tich-anh-xa.md` (bản sao tài liệu ánh xạ GAS -> SQLite)
 - `docs/02-prompt-agy.md` (bản sao đặc tả triển khai)
 - `docs/ARCHITECTURE.md` (kiến trúc hệ thống v2)
+
+---
+
+## Phase 1: Hạ tầng, cấu hình, lược đồ SQLite và migration (2026-12-15)
+
+- **Compose & Docker**:
+  - `docker-compose.yml`: bổ sung bind mount `/home/charliekhoinguyen/drive-vegas/lms-data` -> `/app/drive_data` (`propagation: rslave`, ghi đè qua `LMS_HOST_DRIVE_DIR`) và các biến `LMS_DB_PATH`, `LMS_DRIVE_DIR`, `LMS_EXPORT_EXT`, `LMS_EXPORT_MCQ_ONLY`, `LMS_TZ_OFFSET_HOURS`.
+  - `docker-compose.dev.yml`: override dùng `volumes: !override` với `./data-dev` và `./drive_data_dev`, `container_name: lms-hub-dev`, không bị `scripts/deploy.sh` sử dụng.
+  - `backend/requirements.txt`: bổ sung `python-multipart` cho FastAPI `UploadFile`. Tạo `requirements-dev.txt` (`pytest`, `httpx`) ngoài image.
+  - `.gitignore`, `.dockerignore`: bổ sung `data-dev/`, `drive_data_dev/`, `data/*.pre-migrate-*`, giữ ngoại lệ `!scripts/import_courses.py` trong `.dockerignore`.
+- **Cấu hình & DB**:
+  - `backend/config.py`: `get_settings()` đọc động từ biến môi trường (an toàn khi test đổi env), múi giờ mặc định UTC+7.
+  - `backend/migrations/001_init.sql`: đủ 14 bảng (13 bảng nghiệp vụ + `schema_migrations`), 8 index, 2 view `v_lesson_progress` và `v_subject_stats`. Tinh chỉnh nhỏ so với đặc tả: bổ sung cột `questions.content_hash TEXT` để phát hiện đề câu hỏi đổi sau khi có bài làm.
+  - `backend/db.py`: WAL, `foreign_keys=ON`, `busy_timeout=5000`, `synchronous=NORMAL`, `begin_immediate` có retry chống `SQLITE_BUSY`, tự sao lưu nóng `.pre-migrate-<ts>` trước khi migrate DB có sẵn dữ liệu.
+- **Xử lý bảng cũ xung đột (`data/lms.db`)**:
+  - Đổi tên `subjects` -> `legacy_subjects` và `assignments` -> `legacy_assignments`, tạo lược đồ v2 và di cư 4 môn (`KTCT`, `CSDL`, `TAHT`, `PLDC`) sang `subjects` mới (`id = code`), ghi log `migrate_v1_to_v2`.
+- **Kiểm chứng**:
+  - `docker compose config --quiet` -> OK; `docker compose -f docker-compose.yml -f docker-compose.dev.yml config` -> xác nhận `!override` hoạt động đúng.
+  - Thử `init_db()` trên DB trống (2 lần) -> tạo đủ 14 bảng + 2 view, lần 2 no-op.
+  - Thử `init_db()` trên bản sao `/tmp/lms-backup-20261215_090522.db` -> tạo `.pre-migrate-*`, di cư 4 môn, giữ nguyên 8 dòng `legacy_assignments`, `PRAGMA foreign_key_check` sạch.

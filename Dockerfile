@@ -18,7 +18,7 @@ RUN pip install --no-cache-dir --upgrade pip \
 
 FROM python:3.12-slim AS runtime
 
-ARG APP_VERSION=0.1.0
+ARG APP_VERSION=2.0.0
 ARG IMAGE_TAG=local-dev
 ARG GIT_SHA=dev
 ARG APP_UID=1001
@@ -41,7 +41,7 @@ COPY --from=builder /opt/venv /opt/venv
 COPY backend ./backend
 COPY frontend ./frontend
 
-RUN mkdir -p /app/data/uploads \
+RUN mkdir -p /app/data/uploads /app/drive_data /app/scripts \
     && chown -R appuser:appgroup /app
 
 ENV PATH="/opt/venv/bin:$PATH" \
@@ -51,7 +51,11 @@ ENV PATH="/opt/venv/bin:$PATH" \
     IMAGE_TAG="${IMAGE_TAG}" \
     GIT_SHA="${GIT_SHA}" \
     LMS_DB_PATH="/app/data/lms.db" \
-    LMS_UPLOADS_DIR="/app/data/uploads"
+    LMS_UPLOADS_DIR="/app/data/uploads" \
+    LMS_DRIVE_DIR="/app/drive_data" \
+    LMS_EXPORT_EXT="md" \
+    LMS_EXPORT_MCQ_ONLY="false" \
+    LMS_TZ_OFFSET_HOURS="7"
 
 USER appuser
 

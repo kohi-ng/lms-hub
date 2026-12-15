@@ -2,9 +2,14 @@
 data/*.db
 data/*.db-wal
 data/*.db-shm
+data/*.pre-migrate-*
 data/uploads/*
 !data/.gitkeep
 !data/uploads/.gitkeep
+
+# Local dev test directories
+data-dev/
+drive_data_dev/
 
 # Local environment secrets
 .env

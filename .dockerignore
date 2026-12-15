@@ -4,9 +4,16 @@
 .env
 .env.*
 data/
-scripts/
+data-dev/
+drive_data_dev/
+docs/
+tests/
+requirements-dev.txt
+scripts/*
+!scripts/import_courses.py
 __pycache__/
 *.py[cod]
 .venv/
 venv/
+.pytest_cache/
 README.md
