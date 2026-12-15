@@ -32,6 +32,7 @@ from backend.schemas import (
     StudentQuestion,
     StudentResource,
 )
+from backend.toc import count_toc_items, parse_toc_json_field
 
 
 def _file_url(rel_path: str) -> str:
@@ -228,7 +229,8 @@ def get_subject_detail(subject_id: str) -> dict[str, Any]:
         global_res = conn.execute(
             """
             SELECT id, scope, kind, COALESCE(NULLIF(TRIM(display_title), ''), title) AS title,
-                   display_title, origin, size_bytes, file_mtime, rel_path, is_default
+                   display_title, origin, size_bytes, file_mtime, rel_path, is_default,
+                   toc_json, toc_rel_path
             FROM resources
             WHERE active = 1 AND trashed_at IS NULL AND scope = 'global'
             ORDER BY title ASC
@@ -237,7 +239,8 @@ def get_subject_detail(subject_id: str) -> dict[str, Any]:
         subject_res = conn.execute(
             """
             SELECT id, scope, kind, COALESCE(NULLIF(TRIM(display_title), ''), title) AS title,
-                   display_title, origin, size_bytes, file_mtime, rel_path, is_default
+                   display_title, origin, size_bytes, file_mtime, rel_path, is_default,
+                   toc_json, toc_rel_path
             FROM resources
             WHERE active = 1 AND trashed_at IS NULL AND scope = 'subject' AND subject_id = ?
             ORDER BY title ASC
@@ -246,18 +249,24 @@ def get_subject_detail(subject_id: str) -> dict[str, Any]:
         ).fetchall()
 
     def _fmt_res(rows: list[Any]) -> list[dict[str, Any]]:
-        return [
-            {
-                "id": r["id"],
-                "scope": r["scope"],
-                "kind": r["kind"],
-                "title": r["title"],
-                "rel_path": r["rel_path"],
-                "url": _file_url(r["rel_path"]),
-                "is_default": bool(r["is_default"]),
-            }
-            for r in rows
-        ]
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            parsed_toc = parse_toc_json_field(r["toc_json"])
+            out.append(
+                {
+                    "id": r["id"],
+                    "scope": r["scope"],
+                    "kind": r["kind"],
+                    "title": r["title"],
+                    "rel_path": r["rel_path"],
+                    "url": _file_url(r["rel_path"]),
+                    "is_default": bool(r["is_default"]),
+                    "has_toc": parsed_toc is not None,
+                    "toc_items_count": count_toc_items(parsed_toc),
+                    "toc_rel_path": r["toc_rel_path"],
+                }
+            )
+        return out
 
     return {
         "subject": subj,
@@ -275,7 +284,8 @@ def get_student_lesson(subject_id: str, code: str) -> StudentLessonResponse:
         lesson_row = conn.execute(
             """
             SELECT l.id, l.subject_id, l.code, l.title, l.summary, l.sort_order,
-                   l.lecture_md, l.source_dir, s.title AS subject_title
+                   l.lecture_md, l.lecture_toc_json, l.lecture_toc_rel_path,
+                   l.source_dir, s.title AS subject_title
             FROM lessons l
             JOIN subjects s ON s.id = l.subject_id
             WHERE UPPER(l.subject_id) = UPPER(?) AND UPPER(l.code) = UPPER(?) AND l.active = 1
@@ -340,7 +350,8 @@ def get_student_lesson(subject_id: str, code: str) -> StudentLessonResponse:
 
         res_rows = conn.execute(
             """
-            SELECT id, scope, kind, COALESCE(NULLIF(TRIM(display_title), ''), title) AS title, rel_path, is_default
+            SELECT id, scope, kind, COALESCE(NULLIF(TRIM(display_title), ''), title) AS title,
+                   rel_path, is_default, toc_json
             FROM resources
             WHERE active = 1 AND trashed_at IS NULL AND (
               (scope = 'lesson' AND lesson_id = ?)
@@ -354,18 +365,22 @@ def get_student_lesson(subject_id: str, code: str) -> StudentLessonResponse:
             (lesson_id, lesson_row["subject_id"]),
         ).fetchall()
 
-        resources = [
-            StudentResource(
-                id=r["id"],
-                scope=r["scope"],
-                kind=r["kind"],
-                title=r["title"],
-                rel_path=r["rel_path"],
-                url=_file_url(r["rel_path"]),
-                is_default=bool(r["is_default"]),
+        resources: list[StudentResource] = []
+        for r in res_rows:
+            parsed_toc = parse_toc_json_field(r["toc_json"])
+            resources.append(
+                StudentResource(
+                    id=r["id"],
+                    scope=r["scope"],
+                    kind=r["kind"],
+                    title=r["title"],
+                    rel_path=r["rel_path"],
+                    url=_file_url(r["rel_path"]),
+                    is_default=bool(r["is_default"]),
+                    has_toc=parsed_toc is not None,
+                    toc_items_count=count_toc_items(parsed_toc),
+                )
             )
-            for r in res_rows
-        ]
 
         prog_row = conn.execute(
             "SELECT * FROM v_lesson_progress WHERE lesson_id = ?",
@@ -409,6 +424,8 @@ def get_student_lesson(subject_id: str, code: str) -> StudentLessonResponse:
         summary=lesson_row["summary"] or "",
         sort_order=int(lesson_row["sort_order"] or 0),
         lecture_md=lesson_row["lecture_md"],
+        lecture_toc=parse_toc_json_field(lesson_row["lecture_toc_json"]),
+        lecture_toc_rel_path=lesson_row["lecture_toc_rel_path"],
         resources=resources,
         questions=student_questions,
         progress=progress,

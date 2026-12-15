@@ -1,6 +1,8 @@
 import { api } from '../api.js';
+import { mountDocViewer } from '../components/docviewer.js';
+import { openTocModal } from '../components/toc-modal.js';
 import { icon } from '../icons.js';
-import { escapeHtml, renderSafeMarkdown } from '../md.js';
+import { escapeHtml } from '../md.js';
 import { navigate } from '../router.js';
 import { formatDateTime, formatScore, prefs, showToast } from '../state.js';
 import { openLibraryUploadModal } from './library.js';
@@ -39,6 +41,7 @@ export async function renderLesson(container, { subjectId, code }, query) {
   let selectedMode = prefs.getDefaultMode();
   let timerEnabled = prefs.getTimerEnabled();
   let timerMinutes = prefs.getTimerMinutes();
+  let activeLectureViewer = null;
 
   async function reloadResources() {
     try {
@@ -51,6 +54,8 @@ export async function renderLesson(container, { subjectId, code }, query) {
   }
 
   function draw() {
+    activeLectureViewer?.destroy();
+    activeLectureViewer = null;
     const activeAtt = lesson.active_attempt;
     const resources = tieredResources;
     const attempts = history?.attempts || [];
@@ -58,7 +63,7 @@ export async function renderLesson(container, { subjectId, code }, query) {
     let tabBody = '';
     if (activeTab === 'lecture') {
       tabBody = lesson.lecture_md
-        ? `<article class="card md-body" id="lecture-md-box"></article>`
+        ? `<article class="card" id="lecture-md-box"></article>`
         : `<div class="card empty-state">Bài này chưa có tệp <code>lecture.md</code>. Xem thêm ở tab Tài liệu hoặc chuyển sang Làm bài.</div>`;
     } else if (activeTab === 'materials') {
       const tierGroups = [
@@ -96,6 +101,7 @@ export async function renderLesson(container, { subjectId, code }, query) {
                               <div class="row-wrap">
                                 <strong>${escapeHtml(r.title)}</strong>
                                 <span class="chip">${escapeHtml(r.kind.toUpperCase())}</span>
+                                ${r.has_toc ? '<span class="chip chip-accent">Mục lục</span>' : ''}
                                 ${r.is_default ? '<span class="chip chip-accent">Mặc định</span>' : ''}
                               </div>
                               <div class="small muted mono">${escapeHtml(r.rel_path)}</div>
@@ -255,7 +261,38 @@ export async function renderLesson(container, { subjectId, code }, query) {
     `;
 
     if (activeTab === 'lecture' && lesson.lecture_md) {
-      renderSafeMarkdown(container.querySelector('#lecture-md-box'), lesson.lecture_md);
+      const box = container.querySelector('#lecture-md-box');
+      if (box) {
+        activeLectureViewer = mountDocViewer(box, {
+          markdown: lesson.lecture_md,
+          title: lesson.title || 'Bài giảng',
+          scrollContainer: document.documentElement,
+          customToc: lesson.lecture_toc || null,
+          onManageToc: (applyToViewer) => {
+            openTocModal({
+              targetKind: 'lecture',
+              targetTitle: `Bài giảng · ${lesson.title || lesson.code}`,
+              sidecarHint: lesson.lecture_toc_rel_path || 'lecture.toc.json',
+              initialToc: lesson.lecture_toc || null,
+              onSave: async (payload) => {
+                const saved = await api.putLectureToc(lesson.subject_id, lesson.code, payload);
+                lesson.lecture_toc = saved.toc || null;
+                lesson.lecture_toc_rel_path = saved.toc_rel_path || null;
+                applyToViewer?.(lesson.lecture_toc);
+                return saved;
+              },
+              onDelete: lesson.lecture_toc
+                ? async () => {
+                    await api.deleteLectureToc(lesson.subject_id, lesson.code);
+                    lesson.lecture_toc = null;
+                    lesson.lecture_toc_rel_path = null;
+                    applyToViewer?.(null);
+                  }
+                : null,
+            });
+          },
+        });
+      }
     }
 
     container.querySelectorAll('.tab-btn').forEach((btn) => {
@@ -268,7 +305,7 @@ export async function renderLesson(container, { subjectId, code }, query) {
     container.querySelectorAll('.lesson-res-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         const res = resources.find((r) => String(r.id) === btn.dataset.resId);
-        if (res) openResourcePreviewModal(res);
+        if (res) openResourcePreviewModal(res, { onTocUpdated: () => reloadResources() });
       });
     });
 
@@ -314,4 +351,9 @@ export async function renderLesson(container, { subjectId, code }, query) {
   }
 
   draw();
+
+  return () => {
+    activeLectureViewer?.destroy();
+    activeLectureViewer = null;
+  };
 }

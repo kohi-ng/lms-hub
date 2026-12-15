@@ -14,6 +14,7 @@ from typing import Any
 
 from backend.config import get_settings
 from backend.db import get_connection, init_db, utc_now_iso
+from backend.toc import is_toc_filename, resolve_tocs_for_scope
 
 ALLOWED_SCHEMA_VERSIONS = {"1.0", "1.1", "1.2"}
 ALLOWED_QUESTION_TYPES = {"mcq", "constructed", "lab"}
@@ -73,6 +74,8 @@ def is_ignored_file(filename: str) -> bool:
     if filename.startswith("."):
         return True
     if lower in SYSTEM_EXACT_NAMES:
+        return True
+    if is_toc_filename(filename):
         return True
     if lower.endswith(".review.json") or lower.endswith(".imported.json") or lower.endswith(".pnote"):
         return True
@@ -496,6 +499,8 @@ def import_courses(
             file_path: Path,
             title: str | None = None,
             is_default: bool = False,
+            toc_dict: dict[str, Any] | None = None,
+            toc_rel_path: str | None = None,
         ) -> None:
             nonlocal imported_resources, changed
             rel_path = file_path.relative_to(courses_dir).as_posix()
@@ -506,6 +511,7 @@ def import_courses(
             kind = classify_resource_kind(file_path.name)
             res_title = title or file_path.name
             is_def_int = 1 if is_default else 0
+            toc_json_str = json.dumps(toc_dict, ensure_ascii=False) if toc_dict is not None else None
             try:
                 st = file_path.stat()
                 size_bytes = int(st.st_size)
@@ -517,7 +523,7 @@ def import_courses(
             existing_res = conn.execute(
                 """
                 SELECT scope, subject_id, lesson_id, kind, title, display_title, origin,
-                       size_bytes, file_mtime, is_default, active, trashed_at
+                       size_bytes, file_mtime, is_default, active, trashed_at, toc_json, toc_rel_path
                 FROM resources
                 WHERE rel_path = ?
                 """,
@@ -530,10 +536,23 @@ def import_courses(
                     """
                     INSERT INTO resources (
                       scope, subject_id, lesson_id, kind, title, display_title, origin,
-                      size_bytes, file_mtime, rel_path, is_default, active, trashed_at, trash_rel_path
-                    ) VALUES (?, ?, ?, ?, ?, NULL, 'scan', ?, ?, ?, ?, 1, NULL, NULL)
+                      size_bytes, file_mtime, rel_path, is_default, active, trashed_at, trash_rel_path,
+                      toc_json, toc_rel_path
+                    ) VALUES (?, ?, ?, ?, ?, NULL, 'scan', ?, ?, ?, ?, 1, NULL, NULL, ?, ?)
                     """,
-                    (scope, subject_id, lesson_id, kind, res_title, size_bytes, file_mtime, rel_path, is_def_int),
+                    (
+                        scope,
+                        subject_id,
+                        lesson_id,
+                        kind,
+                        res_title,
+                        size_bytes,
+                        file_mtime,
+                        rel_path,
+                        is_def_int,
+                        toc_json_str,
+                        toc_rel_path,
+                    ),
                 )
             elif existing_res["trashed_at"] is not None:
                 # Manually copied back over a trashed path -> treat as a fresh scanned file.
@@ -543,10 +562,23 @@ def import_courses(
                     UPDATE resources
                     SET scope = ?, subject_id = ?, lesson_id = ?, kind = ?, title = ?,
                         display_title = NULL, origin = 'scan', size_bytes = ?, file_mtime = ?,
-                        is_default = ?, active = 1, trashed_at = NULL, trash_rel_path = NULL
+                        is_default = ?, active = 1, trashed_at = NULL, trash_rel_path = NULL,
+                        toc_json = ?, toc_rel_path = ?
                     WHERE rel_path = ?
                     """,
-                    (scope, subject_id, lesson_id, kind, res_title, size_bytes, file_mtime, is_def_int, rel_path),
+                    (
+                        scope,
+                        subject_id,
+                        lesson_id,
+                        kind,
+                        res_title,
+                        size_bytes,
+                        file_mtime,
+                        is_def_int,
+                        toc_json_str,
+                        toc_rel_path,
+                        rel_path,
+                    ),
                 )
             else:
                 # Preserve user-managed display_title, origin ('upload'|'note'), and user-set is_default.
@@ -565,6 +597,8 @@ def import_courses(
                     existing_res["file_mtime"],
                     int(existing_res["is_default"]),
                     int(existing_res["active"]),
+                    existing_res["toc_json"],
+                    existing_res["toc_rel_path"],
                 ) != (
                     scope,
                     subject_id,
@@ -575,22 +609,71 @@ def import_courses(
                     file_mtime,
                     keep_is_default,
                     1,
+                    toc_json_str,
+                    toc_rel_path,
                 ):
                     changed = True
                     conn.execute(
                         """
                         UPDATE resources
                         SET scope = ?, subject_id = ?, lesson_id = ?, kind = ?, title = ?,
-                            size_bytes = ?, file_mtime = ?, is_default = ?, active = 1
+                            size_bytes = ?, file_mtime = ?, is_default = ?, active = 1,
+                            toc_json = ?, toc_rel_path = ?
                         WHERE rel_path = ?
                         """,
-                        (scope, subject_id, lesson_id, kind, res_title, size_bytes, file_mtime, keep_is_default, rel_path),
+                        (
+                            scope,
+                            subject_id,
+                            lesson_id,
+                            kind,
+                            res_title,
+                            size_bytes,
+                            file_mtime,
+                            keep_is_default,
+                            toc_json_str,
+                            toc_rel_path,
+                            rel_path,
+                        ),
                     )
+
+        def _record_toc_diagnostics(toc_errs: list[dict[str, str]], toc_warns: list[dict[str, str]]) -> None:
+            for item in toc_errs:
+                warnings.append(item)
+                _record_log(
+                    conn,
+                    dry_run=dry_run,
+                    action="import_courses",
+                    target=item["target"],
+                    level="warning",
+                    detail=item["message"],
+                )
+            for item in toc_warns:
+                warnings.append(item)
+                _record_log(
+                    conn,
+                    dry_run=dry_run,
+                    action="import_courses",
+                    target=item["target"],
+                    level="warning",
+                    detail=item["message"],
+                )
 
         # Tier 1: courses/_library/ (global)
         global_lib_dir = courses_dir / "_library"
-        for fpath in _scan_dir_files(global_lib_dir):
-            upsert_resource(scope="global", subject_id=None, lesson_id=None, file_path=fpath)
+        global_files = _scan_dir_files(global_lib_dir)
+        global_tocs, g_toc_errs, g_toc_warns = resolve_tocs_for_scope([global_lib_dir], global_files, courses_dir)
+        _record_toc_diagnostics(g_toc_errs, g_toc_warns)
+        for fpath in global_files:
+            rel_p = fpath.relative_to(courses_dir).as_posix()
+            toc_pair = global_tocs.get(rel_p)
+            upsert_resource(
+                scope="global",
+                subject_id=None,
+                lesson_id=None,
+                file_path=fpath,
+                toc_dict=toc_pair[0] if toc_pair else None,
+                toc_rel_path=toc_pair[1] if toc_pair else None,
+            )
 
         # Subjects under courses/<MaMon>_<TenMon>/
         for subj_dir in sorted(courses_dir.iterdir()):
@@ -684,8 +767,20 @@ def import_courses(
 
             # Tier 2: courses/<MaMon>_<TenMon>/_library/ (subject)
             subj_lib_dir = subj_dir / "_library"
-            for fpath in _scan_dir_files(subj_lib_dir):
-                upsert_resource(scope="subject", subject_id=subject_id, lesson_id=None, file_path=fpath)
+            subj_files = _scan_dir_files(subj_lib_dir)
+            subj_tocs, s_toc_errs, s_toc_warns = resolve_tocs_for_scope([subj_lib_dir], subj_files, courses_dir)
+            _record_toc_diagnostics(s_toc_errs, s_toc_warns)
+            for fpath in subj_files:
+                rel_p = fpath.relative_to(courses_dir).as_posix()
+                toc_pair = subj_tocs.get(rel_p)
+                upsert_resource(
+                    scope="subject",
+                    subject_id=subject_id,
+                    lesson_id=None,
+                    file_path=fpath,
+                    toc_dict=toc_pair[0] if toc_pair else None,
+                    toc_rel_path=toc_pair[1] if toc_pair else None,
+                )
 
             # Lessons under courses/<MaMon>_<TenMon>/<MaBai>_<TenBai>/
             for lesson_dir in sorted(subj_dir.iterdir()):
@@ -997,12 +1092,45 @@ def import_courses(
                     lesson_resource_files.extend(_scan_dir_files(materials_dir))
                     lesson_resource_files.extend(_scan_dir_files(assets_dir))
 
+                    lesson_tocs, l_toc_errs, l_toc_warns = resolve_tocs_for_scope(
+                        [lesson_dir, materials_dir], lesson_resource_files, courses_dir
+                    )
+                    _record_toc_diagnostics(l_toc_errs, l_toc_warns)
+
+                    # Sync lecture.md custom JSON TOC onto lessons.lecture_toc_json
+                    if not dry_run and conn is not None and lesson_db_id is not None:
+                        lecture_rel = lecture_path.relative_to(courses_dir).as_posix() if lecture_path.is_file() else None
+                        lecture_toc_pair = lesson_tocs.get(lecture_rel) if lecture_rel else None
+                        new_ltoc_json = (
+                            json.dumps(lecture_toc_pair[0], ensure_ascii=False) if lecture_toc_pair else None
+                        )
+                        new_ltoc_rel = lecture_toc_pair[1] if lecture_toc_pair else None
+                        cur_ltoc = conn.execute(
+                            "SELECT lecture_toc_json, lecture_toc_rel_path FROM lessons WHERE id = ?",
+                            (lesson_db_id,),
+                        ).fetchone()
+                        if cur_ltoc is not None and (
+                            cur_ltoc["lecture_toc_json"] != new_ltoc_json
+                            or cur_ltoc["lecture_toc_rel_path"] != new_ltoc_rel
+                        ):
+                            changed = True
+                            conn.execute(
+                                """
+                                UPDATE lessons
+                                SET lecture_toc_json = ?, lecture_toc_rel_path = ?, updated_at = ?
+                                WHERE id = ?
+                                """,
+                                (new_ltoc_json, new_ltoc_rel, now, lesson_db_id),
+                            )
+
                     for fpath in lesson_resource_files:
                         meta = declared_meta.get(fpath.name, {})
                         if explicit_default_name is not None:
                             is_def = fpath.name == explicit_default_name
                         else:
                             is_def = fpath.name.lower() == "lecture.md"
+                        rel_p = fpath.relative_to(courses_dir).as_posix()
+                        toc_pair = lesson_tocs.get(rel_p)
                         upsert_resource(
                             scope="lesson",
                             subject_id=subject_id,
@@ -1010,6 +1138,8 @@ def import_courses(
                             file_path=fpath,
                             title=str(meta.get("title") or fpath.name),
                             is_default=is_def,
+                            toc_dict=toc_pair[0] if toc_pair else None,
+                            toc_rel_path=toc_pair[1] if toc_pair else None,
                         )
                 except Exception as exc:
                     msg = f"Lỗi không mong muốn khi nạp bài {lesson_rel}: {exc}"

@@ -19,9 +19,15 @@ from backend.errors import ApiError, register_error_handlers
 from backend.files import resolve_safe_file
 from backend.library import (
     create_library_note,
+    delete_lesson_lecture_toc,
+    delete_resource_toc,
+    get_lesson_lecture_toc,
+    get_resource_toc,
     patch_library_item,
     query_library,
     restore_library_item,
+    save_lesson_lecture_toc,
+    save_resource_toc,
     soft_delete_library_item,
     upload_library_files,
 )
@@ -31,6 +37,7 @@ from backend.schemas import (
     CreateLibraryNoteRequest,
     PatchLibraryRequest,
     PutBoardRequest,
+    PutTocRequest,
     ReviewAttemptRequest,
     SaveAnswerRequest,
     StudentLessonResponse,
@@ -181,6 +188,27 @@ def create_app() -> FastAPI:
     @fastapi_app.get("/api/lessons/{subject_id}/{code}/history")
     def api_lesson_history(subject_id: str, code: str) -> dict[str, Any]:
         return get_lesson_history(subject_id, code)
+
+    @fastapi_app.get("/api/lessons/{subject_id}/{code}/lecture/toc")
+    def api_get_lecture_toc(subject_id: str, code: str) -> dict[str, Any]:
+        return get_lesson_lecture_toc(subject_id, code)
+
+    @fastapi_app.put("/api/lessons/{subject_id}/{code}/lecture/toc")
+    async def api_put_lecture_toc(
+        request: Request,
+        subject_id: str,
+        code: str,
+        body: PutTocRequest,
+    ) -> dict[str, Any]:
+        return await request.app.state.sync_manager.run_library_mutation(
+            lambda: save_lesson_lecture_toc(subject_id, code, toc=body.toc, raw_json=body.raw_json)
+        )
+
+    @fastapi_app.delete("/api/lessons/{subject_id}/{code}/lecture/toc")
+    async def api_delete_lecture_toc(request: Request, subject_id: str, code: str) -> dict[str, Any]:
+        return await request.app.state.sync_manager.run_library_mutation(
+            lambda: delete_lesson_lecture_toc(subject_id, code)
+        )
 
     @fastapi_app.post("/api/attempts")
     def api_create_attempt(body: CreateAttemptRequest) -> dict[str, Any]:
@@ -419,6 +447,26 @@ def create_app() -> FastAPI:
     async def api_library_restore(request: Request, resource_id: int) -> dict[str, Any]:
         return await request.app.state.sync_manager.run_library_mutation(
             lambda: restore_library_item(resource_id)
+        )
+
+    @fastapi_app.get("/api/library/{resource_id}/toc")
+    def api_get_resource_toc(resource_id: int) -> dict[str, Any]:
+        return get_resource_toc(resource_id)
+
+    @fastapi_app.put("/api/library/{resource_id}/toc")
+    async def api_put_resource_toc(
+        request: Request,
+        resource_id: int,
+        body: PutTocRequest,
+    ) -> dict[str, Any]:
+        return await request.app.state.sync_manager.run_library_mutation(
+            lambda: save_resource_toc(resource_id, toc=body.toc, raw_json=body.raw_json)
+        )
+
+    @fastapi_app.delete("/api/library/{resource_id}/toc")
+    async def api_delete_resource_toc(request: Request, resource_id: int) -> dict[str, Any]:
+        return await request.app.state.sync_manager.run_library_mutation(
+            lambda: delete_resource_toc(resource_id)
         )
 
     @fastapi_app.get("/api/files/{rel_path:path}")

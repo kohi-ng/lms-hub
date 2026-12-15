@@ -1,6 +1,8 @@
 import { api, resolveRelUrl } from '../api.js';
+import { mountDocViewer, mountPdfViewer } from '../components/docviewer.js';
+import { openTocModal } from '../components/toc-modal.js';
 import { icon } from '../icons.js';
-import { escapeHtml, renderSafeMarkdown } from '../md.js';
+import { escapeHtml } from '../md.js';
 import { formatScore, safeHexColor } from '../state.js';
 
 const STATUS_META = {
@@ -10,15 +12,20 @@ const STATUS_META = {
   completed: { label: 'Hoàn thành', cls: 'chip-ok' },
 };
 
-export function openResourcePreviewModal(res) {
+export function openResourcePreviewModal(res, { onTocUpdated = null } = {}) {
   const backdrop = document.createElement('div');
   backdrop.className = 'modal-backdrop';
   const fileUrl = resolveRelUrl(res.url);
+  const isTxt = String(res.rel_path || '').toLowerCase().endsWith('.txt');
+  const supportsToc = res.kind === 'pdf' || res.kind === 'markdown' || isTxt;
+  let activeViewer = null;
+  let closed = false;
+  let currentToc = null;
 
   backdrop.innerHTML = `
-    <div class="modal-card stack" role="dialog" aria-modal="true" style="max-width:820px">
+    <div class="modal-card stack" role="dialog" aria-modal="true" style="max-width:900px">
       <div class="row-between">
-        <div>
+        <div style="min-width:0">
           <strong>${escapeHtml(res.title)}</strong>
           <div class="small muted mono">${escapeHtml(res.rel_path)}</div>
         </div>
@@ -27,34 +34,95 @@ export function openResourcePreviewModal(res) {
           <button class="btn btn-sm" id="close-res-modal" type="button">${icon('x')}</button>
         </div>
       </div>
-      <div id="res-preview-body" class="md-body">Đang tải nội dung...</div>
+      <div id="res-preview-body" style="min-height:120px">Đang tải nội dung...</div>
     </div>
   `;
 
   document.body.appendChild(backdrop);
-  const close = () => backdrop.remove();
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    activeViewer?.destroy();
+    activeViewer = null;
+    backdrop.remove();
+  };
   backdrop.querySelector('#close-res-modal')?.addEventListener('click', close);
   backdrop.addEventListener('click', (e) => {
     if (e.target === backdrop) close();
   });
 
   const bodyEl = backdrop.querySelector('#res-preview-body');
-  if (res.kind === 'markdown') {
-    api
-      .fetchTextFile(res.url)
-      .then((text) => renderSafeMarkdown(bodyEl, text))
+  const modalCard = backdrop.querySelector('.modal-card');
+
+  const onManageToc = supportsToc && res.id
+    ? (applyToViewer) => {
+        const sidecarHint = res.rel_path.toLowerCase().endsWith('/lecture.md')
+          ? res.rel_path.replace(/lecture\.md$/i, 'lecture.toc.json')
+          : `${res.rel_path}.toc.json`;
+        openTocModal({
+          targetKind: res.kind,
+          targetTitle: res.title,
+          sidecarHint,
+          initialToc: currentToc,
+          onSave: async (payload) => {
+            const saved = await api.putResourceToc(res.id, payload);
+            currentToc = saved.toc || null;
+            res.has_toc = true;
+            res.toc_items_count = saved.toc_items_count || 0;
+            applyToViewer?.(currentToc);
+            onTocUpdated?.(saved);
+            return saved;
+          },
+          onDelete: currentToc
+            ? async () => {
+                await api.deleteResourceToc(res.id);
+                currentToc = null;
+                res.has_toc = false;
+                res.toc_items_count = 0;
+                applyToViewer?.(null);
+                onTocUpdated?.(null);
+              }
+            : null,
+        });
+      }
+    : null;
+
+  const loadToc = supportsToc && res.id
+    ? api.getResourceToc(res.id).then((d) => d?.toc || null).catch(() => null)
+    : Promise.resolve(null);
+
+  if (res.kind === 'markdown' || isTxt) {
+    Promise.all([api.fetchTextFile(res.url), loadToc])
+      .then(([text, toc]) => {
+        if (closed) return;
+        currentToc = toc;
+        activeViewer = mountDocViewer(bodyEl, {
+          markdown: isTxt ? '' : text,
+          plainText: isTxt ? text : null,
+          title: res.title,
+          url: res.url,
+          scrollContainer: modalCard,
+          customToc: currentToc,
+          onManageToc,
+        });
+      })
       .catch((err) => {
-        bodyEl.innerHTML = `<div class="alert alert-err">${escapeHtml(err.message)}</div>`;
+        if (!closed) bodyEl.innerHTML = `<div class="alert alert-err">${escapeHtml(err.message)}</div>`;
       });
   } else if (res.kind === 'image') {
     bodyEl.innerHTML = `<img src="${escapeHtml(fileUrl)}" alt="${escapeHtml(res.title)}" style="border-radius:8px" />`;
   } else if (res.kind === 'pdf') {
-    bodyEl.innerHTML = `
-      <p class="small muted">Nhấn "Mở tab mới" để xem PDF toàn màn hình trên điện thoại.</p>
-      <object data="${escapeHtml(fileUrl)}" type="application/pdf" style="width:100%;height:65dvh;border:1px solid var(--border);border-radius:8px">
-        <a class="btn btn-primary" href="${escapeHtml(fileUrl)}" target="_blank" rel="noopener">Tải / Mở PDF</a>
-      </object>
-    `;
+    loadToc.then((toc) => {
+      if (closed) return;
+      currentToc = toc;
+      activeViewer = mountPdfViewer(bodyEl, {
+        url: res.url,
+        title: res.title,
+        customToc: currentToc,
+        height: '65dvh',
+        onManageToc,
+      });
+    });
   } else {
     bodyEl.innerHTML = `<a class="btn btn-primary" href="${escapeHtml(fileUrl)}" target="_blank" rel="noopener">${icon('download')} Tải xuống tệp</a>`;
   }
@@ -159,6 +227,7 @@ export async function renderSubject(container, { subjectId }) {
                 <div style="min-width:0">
                   <div class="row-wrap">
                     <strong>${escapeHtml(r.title)}</strong>
+                    ${r.has_toc ? '<span class="chip chip-accent">Mục lục</span>' : ''}
                     ${r.is_default ? '<span class="chip chip-accent">Mặc định</span>' : ''}
                   </div>
                   <div class="small muted">${escapeHtml(r.kind.toUpperCase())} · <span class="mono">${escapeHtml(r.rel_path)}</span></div>

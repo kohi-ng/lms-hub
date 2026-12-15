@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 import unicodedata
 from datetime import datetime, timezone
@@ -18,6 +19,18 @@ from backend.files import (
     read_and_validate_library_stream,
     sanitize_library_filename,
     write_bytes_atomic,
+)
+from backend.toc import (
+    MAX_TOC_BYTES,
+    count_toc_items,
+    is_shared_manifest_filename,
+    is_toc_filename,
+    parse_and_validate_toc_input,
+    parse_toc_json_field,
+    resolve_tocs_for_scope,
+    sidecar_path_for_file,
+    validate_toc_file_data,
+    write_toc_sidecar,
 )
 
 
@@ -37,6 +50,9 @@ def _format_resource_row(row: Any) -> dict[str, Any]:
     raw_title = row["title"]
     disp = row["display_title"]
     effective_title = disp.strip() if isinstance(disp, str) and disp.strip() else raw_title
+    toc_raw = row["toc_json"] if "toc_json" in row.keys() else None
+    toc_rel = row["toc_rel_path"] if "toc_rel_path" in row.keys() else None
+    parsed_toc = parse_toc_json_field(toc_raw)
     return {
         "id": int(row["id"]),
         "scope": row["scope"],
@@ -56,6 +72,9 @@ def _format_resource_row(row: Any) -> dict[str, Any]:
         "size_bytes": row["size_bytes"],
         "file_mtime": row["file_mtime"],
         "trashed_at": row["trashed_at"],
+        "has_toc": parsed_toc is not None,
+        "toc_items_count": count_toc_items(parsed_toc),
+        "toc_rel_path": toc_rel,
     }
 
 
@@ -235,7 +254,7 @@ def query_library(
               r.id, r.scope, r.subject_id, s.title AS subject_title,
               r.lesson_id, l.code AS lesson_code, l.title AS lesson_title,
               r.kind, r.title, r.display_title, r.origin, r.size_bytes, r.file_mtime,
-              r.rel_path, r.is_default, r.trashed_at
+              r.rel_path, r.is_default, r.trashed_at, r.toc_json, r.toc_rel_path
             FROM resources r
             LEFT JOIN subjects s ON s.id = r.subject_id
             LEFT JOIN lessons l ON l.id = r.lesson_id
@@ -290,17 +309,49 @@ def upload_library_files(
     courses_root = settings.drive_dir / "courses"
     courses_root.mkdir(parents=True, exist_ok=True)
 
-    # Validate all streams first before writing anything
+    # Validate all streams first before writing anything (separate regular resources vs TOC JSON sidecars)
     validated: list[tuple[bytes, str, str]] = []
+    validated_tocs: list[tuple[bytes, str]] = []
     remaining_batch = MAX_LIBRARY_BATCH_BYTES
     for orig_name, stream in files:
-        data, clean_name, kind = read_and_validate_library_stream(
-            stream, orig_name, remaining_batch_bytes=remaining_batch
-        )
-        remaining_batch -= len(data)
-        validated.append((data, clean_name, kind))
+        if is_toc_filename(orig_name):
+            chunks: list[bytes] = []
+            total = 0
+            while True:
+                chunk = stream.read(64 * 1024)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > MAX_TOC_BYTES:
+                    raise ApiError("INVALID_INPUT", f"Tệp mục lục '{orig_name}' vượt quá giới hạn 1 MB.", status_code=400)
+                if total > remaining_batch:
+                    raise ApiError("INVALID_INPUT", "Tổng dung lượng đợt tải lên vượt quá giới hạn 200 MB.", status_code=400)
+                chunks.append(chunk)
+            toc_bytes = b"".join(chunks)
+            remaining_batch -= len(toc_bytes)
+            try:
+                raw_obj = json.loads(toc_bytes.decode("utf-8"))
+            except Exception as exc:
+                raise ApiError("INVALID_INPUT", f"Tệp mục lục '{orig_name}' không phải JSON UTF-8 hợp lệ: {exc}", status_code=400) from exc
+            val = validate_toc_file_data(raw_obj)
+            if not val["valid"]:
+                raise ApiError("INVALID_INPUT", f"Tệp mục lục '{orig_name}' không hợp lệ: {'; '.join(val['errors'])}", status_code=400)
+            clean_toc_name = sanitize_library_filename(orig_name, forced_ext=".json")
+            # Preserve exact `.toc.json` or `toc.json`/`_toc.json` naming
+            if orig_name.strip().lower() in ("toc.json", "_toc.json"):
+                clean_toc_name = orig_name.strip().lower()
+            validated_tocs.append((toc_bytes, clean_toc_name))
+        else:
+            data, clean_name, kind = read_and_validate_library_stream(
+                stream, orig_name, remaining_batch_bytes=remaining_batch
+            )
+            remaining_batch -= len(data)
+            validated.append((data, clean_name, kind))
 
     created_items: list[dict[str, Any]] = []
+    created_ids: list[int] = []
+    saved_toc_paths: list[str] = []
+    tocs_linked = 0
     single_title = title.strip() if isinstance(title, str) and title.strip() and len(validated) == 1 else None
 
     with begin_immediate() as conn:
@@ -347,9 +398,37 @@ def upload_library_files(
                 ),
             )
             existing_paths.add(rel_path)
-            created_items.append(_get_resource_by_id(conn, int(cur.lastrowid)))
+            created_ids.append(int(cur.lastrowid))
 
-    return {"items": created_items, "count": len(created_items)}
+        # Write uploaded TOC sidecars / manifests and immediately link matched resources in scope
+        if validated_tocs:
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            for toc_bytes, clean_toc_name in validated_tocs:
+                toc_abs = dest_dir / clean_toc_name
+                try:
+                    write_bytes_atomic(toc_abs, toc_bytes)
+                except OSError as exc:
+                    raise ApiError("INTERNAL", f"Không ghi được tệp mục lục '{clean_toc_name}' ({exc}).", status_code=500) from exc
+                saved_toc_paths.append(toc_abs.resolve().relative_to(courses_root.resolve()).as_posix())
+
+            tocs_linked = _relink_scope_tocs_in_tx(
+                conn,
+                courses_root=courses_root,
+                dest_dir=dest_dir,
+                scope=scope,
+                subject_id=resolved_sid,
+                lesson_id=resolved_lid,
+            )
+
+        for rid in created_ids:
+            created_items.append(_get_resource_by_id(conn, rid))
+
+    return {
+        "items": created_items,
+        "count": len(created_items),
+        "tocs_saved": len(saved_toc_paths),
+        "tocs_linked": tocs_linked,
+    }
 
 
 def create_library_note(
@@ -480,6 +559,18 @@ def soft_delete_library_item(resource_id: int) -> dict[str, Any]:
             except OSError as exc:
                 raise ApiError("INTERNAL", f"Không chuyển được tệp vào thùng rác ({exc}).", status_code=500) from exc
 
+        # Move dedicated *.toc.json sidecar into trash alongside its resource (never touch shared toc.json)
+        toc_rel = row["toc_rel_path"] if "toc_rel_path" in row.keys() else None
+        if toc_rel and not is_shared_manifest_filename(Path(toc_rel).name):
+            toc_src = (courses_root / toc_rel).resolve()
+            toc_dst = (courses_root / f"_trash/{ts_folder}/{toc_rel}").resolve()
+            if toc_src.is_relative_to(courses_root) and toc_dst.is_relative_to(courses_root) and toc_src.is_file():
+                try:
+                    toc_dst.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.move(str(toc_src), str(toc_dst))
+                except OSError:
+                    pass
+
         conn.execute(
             """
             UPDATE resources
@@ -530,6 +621,26 @@ def restore_library_item(resource_id: int) -> dict[str, Any]:
             except OSError as exc:
                 raise ApiError("INTERNAL", f"Không khôi phục được tệp từ thùng rác ({exc}).", status_code=500) from exc
 
+        # Restore dedicated sidecar TOC if it was moved to trash alongside the resource
+        toc_rel = row["toc_rel_path"] if "toc_rel_path" in row.keys() else None
+        if toc_rel and not is_shared_manifest_filename(Path(toc_rel).name):
+            trash_parts = Path(row["trash_rel_path"]).parts
+            if len(trash_parts) >= 2 and trash_parts[0] == "_trash":
+                ts_dir = trash_parts[1]
+                toc_trash_abs = (courses_root / "_trash" / ts_dir / toc_rel).resolve()
+                toc_orig_abs = (courses_root / toc_rel).resolve()
+                if (
+                    toc_trash_abs.is_relative_to(courses_root)
+                    and toc_orig_abs.is_relative_to(courses_root)
+                    and toc_trash_abs.is_file()
+                    and not toc_orig_abs.exists()
+                ):
+                    try:
+                        toc_orig_abs.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.move(str(toc_trash_abs), str(toc_orig_abs))
+                    except OSError:
+                        pass
+
         new_title = final_name if renamed else row["title"]
         conn.execute(
             """
@@ -545,4 +656,330 @@ def restore_library_item(resource_id: int) -> dict[str, Any]:
         "restored": True,
         "renamed": renamed,
         "resource": restored_item,
+    }
+
+
+def _relink_scope_tocs_in_tx(
+    conn: Any,
+    *,
+    courses_root: Path,
+    dest_dir: Path,
+    scope: str,
+    subject_id: str | None,
+    lesson_id: int | None,
+) -> int:
+    """Re-scan TOC files inside a scope directory and link matched resources/lectures in DB."""
+    courses_resolved = courses_root.resolve()
+    scope_dirs = [dest_dir]
+    if scope == "lesson" and dest_dir.name == "materials":
+        scope_dirs.insert(0, dest_dir.parent)
+
+    if scope == "global":
+        rows = conn.execute(
+            "SELECT id, rel_path FROM resources WHERE active = 1 AND trashed_at IS NULL AND scope = 'global'"
+        ).fetchall()
+    elif scope == "subject":
+        rows = conn.execute(
+            "SELECT id, rel_path FROM resources WHERE active = 1 AND trashed_at IS NULL AND scope = 'subject' AND subject_id = ?",
+            (subject_id,),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT id, rel_path FROM resources WHERE active = 1 AND trashed_at IS NULL AND scope = 'lesson' AND lesson_id = ?",
+            (lesson_id,),
+        ).fetchall()
+
+    candidate_paths: list[Path] = []
+    rel_to_id: dict[str, int] = {}
+    for r in rows:
+        p = (courses_resolved / r["rel_path"]).resolve()
+        if p.is_relative_to(courses_resolved) and p.is_file():
+            candidate_paths.append(p)
+            rel_to_id[r["rel_path"]] = int(r["id"])
+
+    lecture_rel: str | None = None
+    if scope == "lesson" and lesson_id is not None:
+        l_row = conn.execute("SELECT source_dir FROM lessons WHERE id = ?", (lesson_id,)).fetchone()
+        if l_row and l_row["source_dir"]:
+            lec_abs = (courses_resolved / l_row["source_dir"] / "lecture.md").resolve()
+            if lec_abs.is_relative_to(courses_resolved) and lec_abs.is_file():
+                lecture_rel = lec_abs.relative_to(courses_resolved).as_posix()
+                if lecture_rel not in rel_to_id:
+                    candidate_paths.append(lec_abs)
+
+    matched, _errs, _warns = resolve_tocs_for_scope(scope_dirs, candidate_paths, courses_resolved)
+    linked = 0
+    for rel_path, (toc_dict, toc_rel) in matched.items():
+        toc_json_str = json.dumps(toc_dict, ensure_ascii=False)
+        if rel_path in rel_to_id:
+            conn.execute(
+                "UPDATE resources SET toc_json = ?, toc_rel_path = ? WHERE id = ?",
+                (toc_json_str, toc_rel, rel_to_id[rel_path]),
+            )
+            linked += 1
+        if lecture_rel and rel_path == lecture_rel and lesson_id is not None:
+            conn.execute(
+                "UPDATE lessons SET lecture_toc_json = ?, lecture_toc_rel_path = ?, updated_at = ? WHERE id = ?",
+                (toc_json_str, toc_rel, utc_now_iso(), lesson_id),
+            )
+            if rel_path not in rel_to_id:
+                linked += 1
+    return linked
+
+
+def get_resource_toc(resource_id: int) -> dict[str, Any]:
+    with get_connection() as conn:
+        row = conn.execute(
+            """
+            SELECT r.id, r.rel_path, r.kind, r.title, r.display_title, r.toc_json, r.toc_rel_path
+            FROM resources r
+            WHERE r.id = ? AND r.active = 1 AND r.trashed_at IS NULL
+            """,
+            (resource_id,),
+        ).fetchone()
+        if row is None:
+            raise ApiError("NOT_FOUND", f"Không tìm thấy tài nguyên #{resource_id}.", status_code=404)
+
+    disp = row["display_title"]
+    eff_title = disp.strip() if isinstance(disp, str) and disp.strip() else row["title"]
+    toc_obj = parse_toc_json_field(row["toc_json"])
+    return {
+        "resource_id": int(row["id"]),
+        "rel_path": row["rel_path"],
+        "title": eff_title,
+        "kind": row["kind"],
+        "has_toc": toc_obj is not None,
+        "toc_items_count": count_toc_items(toc_obj),
+        "toc_rel_path": row["toc_rel_path"],
+        "toc": toc_obj,
+    }
+
+
+def save_resource_toc(
+    resource_id: int,
+    *,
+    toc: Any = None,
+    raw_json: str | None = None,
+) -> dict[str, Any]:
+    settings = get_settings()
+    courses_root = (settings.drive_dir / "courses").resolve()
+
+    with begin_immediate() as conn:
+        row = conn.execute(
+            "SELECT id, rel_path, kind, title, display_title, lesson_id, trashed_at FROM resources WHERE id = ? AND active = 1",
+            (resource_id,),
+        ).fetchone()
+        if row is None:
+            raise ApiError("NOT_FOUND", f"Không tìm thấy tài nguyên #{resource_id}.", status_code=404)
+        if row["trashed_at"] is not None:
+            raise ApiError("CONFLICT", "Không thể cập nhật mục lục cho tài nguyên đang trong thùng rác.", status_code=409)
+
+        disp = row["display_title"]
+        eff_title = disp.strip() if isinstance(disp, str) and disp.strip() else row["title"]
+        normalized = parse_and_validate_toc_input(toc=toc, raw_json=raw_json, fallback_title=eff_title)
+
+        res_abs = (courses_root / row["rel_path"]).resolve()
+        if not res_abs.is_relative_to(courses_root):
+            raise ApiError("INVALID_INPUT", "Đường dẫn tài nguyên không hợp lệ.", status_code=400)
+
+        normalized["target"] = res_abs.name
+        toc_abs = sidecar_path_for_file(res_abs).resolve()
+        if not toc_abs.is_relative_to(courses_root):
+            raise ApiError("INVALID_INPUT", "Đường dẫn tệp mục lục không hợp lệ.", status_code=400)
+
+        try:
+            write_toc_sidecar(toc_abs, normalized)
+        except OSError as exc:
+            raise ApiError("INTERNAL", f"Không ghi được tệp mục lục JSON ({exc}).", status_code=500) from exc
+
+        toc_rel = toc_abs.relative_to(courses_root).as_posix()
+        toc_json_str = json.dumps(normalized, ensure_ascii=False)
+        conn.execute(
+            "UPDATE resources SET toc_json = ?, toc_rel_path = ? WHERE id = ?",
+            (toc_json_str, toc_rel, resource_id),
+        )
+
+        # If this resource is the lesson's lecture.md, keep lessons.lecture_toc_json in sync
+        if row["lesson_id"] is not None and res_abs.name.lower() == "lecture.md":
+            conn.execute(
+                "UPDATE lessons SET lecture_toc_json = ?, lecture_toc_rel_path = ?, updated_at = ? WHERE id = ?",
+                (toc_json_str, toc_rel, utc_now_iso(), int(row["lesson_id"])),
+            )
+
+    return {
+        "resource_id": resource_id,
+        "rel_path": row["rel_path"],
+        "title": eff_title,
+        "kind": row["kind"],
+        "has_toc": True,
+        "toc_items_count": count_toc_items(normalized),
+        "toc_rel_path": toc_rel,
+        "toc": normalized,
+    }
+
+
+def delete_resource_toc(resource_id: int) -> dict[str, Any]:
+    settings = get_settings()
+    courses_root = (settings.drive_dir / "courses").resolve()
+
+    with begin_immediate() as conn:
+        row = conn.execute(
+            "SELECT id, rel_path, lesson_id, toc_rel_path FROM resources WHERE id = ? AND active = 1",
+            (resource_id,),
+        ).fetchone()
+        if row is None:
+            raise ApiError("NOT_FOUND", f"Không tìm thấy tài nguyên #{resource_id}.", status_code=404)
+
+        toc_rel = row["toc_rel_path"]
+        removed_file = False
+        if toc_rel and not is_shared_manifest_filename(Path(toc_rel).name):
+            toc_abs = (courses_root / toc_rel).resolve()
+            if toc_abs.is_relative_to(courses_root) and toc_abs.is_file():
+                try:
+                    toc_abs.unlink()
+                    removed_file = True
+                except OSError as exc:
+                    raise ApiError("INTERNAL", f"Không xóa được tệp mục lục ({exc}).", status_code=500) from exc
+
+        conn.execute(
+            "UPDATE resources SET toc_json = NULL, toc_rel_path = NULL WHERE id = ?",
+            (resource_id,),
+        )
+        if row["lesson_id"] is not None and Path(row["rel_path"]).name.lower() == "lecture.md":
+            conn.execute(
+                "UPDATE lessons SET lecture_toc_json = NULL, lecture_toc_rel_path = NULL, updated_at = ? WHERE id = ?",
+                (utc_now_iso(), int(row["lesson_id"])),
+            )
+
+    return {"deleted": True, "resource_id": resource_id, "removed_file": removed_file}
+
+
+def get_lesson_lecture_toc(subject_id: str, code: str) -> dict[str, Any]:
+    with get_connection() as conn:
+        row = conn.execute(
+            """
+            SELECT id, subject_id, code, title, lecture_toc_json, lecture_toc_rel_path
+            FROM lessons
+            WHERE UPPER(subject_id) = UPPER(?) AND UPPER(code) = UPPER(?) AND active = 1
+            """,
+            (subject_id.strip(), code.strip()),
+        ).fetchone()
+        if row is None:
+            raise ApiError("NOT_FOUND", f"Không tìm thấy bài học '{subject_id}::{code}'.", status_code=404)
+
+    toc_obj = parse_toc_json_field(row["lecture_toc_json"])
+    return {
+        "lesson_key": f"{row['subject_id']}::{row['code']}",
+        "title": row["title"],
+        "has_toc": toc_obj is not None,
+        "toc_items_count": count_toc_items(toc_obj),
+        "toc_rel_path": row["lecture_toc_rel_path"],
+        "toc": toc_obj,
+    }
+
+
+def save_lesson_lecture_toc(
+    subject_id: str,
+    code: str,
+    *,
+    toc: Any = None,
+    raw_json: str | None = None,
+) -> dict[str, Any]:
+    settings = get_settings()
+    courses_root = (settings.drive_dir / "courses").resolve()
+
+    with begin_immediate() as conn:
+        row = conn.execute(
+            """
+            SELECT id, subject_id, code, title, source_dir
+            FROM lessons
+            WHERE UPPER(subject_id) = UPPER(?) AND UPPER(code) = UPPER(?) AND active = 1
+            """,
+            (subject_id.strip(), code.strip()),
+        ).fetchone()
+        if row is None:
+            raise ApiError("NOT_FOUND", f"Không tìm thấy bài học '{subject_id}::{code}'.", status_code=404)
+
+        normalized = parse_and_validate_toc_input(toc=toc, raw_json=raw_json, fallback_title=row["title"])
+        normalized["target"] = "lecture.md"
+
+        source_dir = row["source_dir"]
+        if not source_dir:
+            raise ApiError("INVALID_INPUT", "Bài học không có thư mục nguồn trên courses/.", status_code=400)
+
+        lesson_abs = (courses_root / source_dir).resolve()
+        toc_abs = (lesson_abs / "lecture.toc.json").resolve()
+        if not toc_abs.is_relative_to(courses_root):
+            raise ApiError("INVALID_INPUT", "Đường dẫn tệp mục lục bài giảng không hợp lệ.", status_code=400)
+
+        try:
+            write_toc_sidecar(toc_abs, normalized)
+        except OSError as exc:
+            raise ApiError("INTERNAL", f"Không ghi được tệp mục lục bài giảng ({exc}).", status_code=500) from exc
+
+        toc_rel = toc_abs.relative_to(courses_root).as_posix()
+        toc_json_str = json.dumps(normalized, ensure_ascii=False)
+        conn.execute(
+            "UPDATE lessons SET lecture_toc_json = ?, lecture_toc_rel_path = ?, updated_at = ? WHERE id = ?",
+            (toc_json_str, toc_rel, utc_now_iso(), int(row["id"])),
+        )
+
+        lecture_rel = (lesson_abs / "lecture.md").relative_to(courses_root).as_posix()
+        conn.execute(
+            "UPDATE resources SET toc_json = ?, toc_rel_path = ? WHERE lesson_id = ? AND rel_path = ?",
+            (toc_json_str, toc_rel, int(row["id"]), lecture_rel),
+        )
+
+    return {
+        "lesson_key": f"{row['subject_id']}::{row['code']}",
+        "title": row["title"],
+        "has_toc": True,
+        "toc_items_count": count_toc_items(normalized),
+        "toc_rel_path": toc_rel,
+        "toc": normalized,
+    }
+
+
+def delete_lesson_lecture_toc(subject_id: str, code: str) -> dict[str, Any]:
+    settings = get_settings()
+    courses_root = (settings.drive_dir / "courses").resolve()
+
+    with begin_immediate() as conn:
+        row = conn.execute(
+            """
+            SELECT id, subject_id, code, source_dir, lecture_toc_rel_path
+            FROM lessons
+            WHERE UPPER(subject_id) = UPPER(?) AND UPPER(code) = UPPER(?) AND active = 1
+            """,
+            (subject_id.strip(), code.strip()),
+        ).fetchone()
+        if row is None:
+            raise ApiError("NOT_FOUND", f"Không tìm thấy bài học '{subject_id}::{code}'.", status_code=404)
+
+        toc_rel = row["lecture_toc_rel_path"]
+        removed_file = False
+        if toc_rel and not is_shared_manifest_filename(Path(toc_rel).name):
+            toc_abs = (courses_root / toc_rel).resolve()
+            if toc_abs.is_relative_to(courses_root) and toc_abs.is_file():
+                try:
+                    toc_abs.unlink()
+                    removed_file = True
+                except OSError as exc:
+                    raise ApiError("INTERNAL", f"Không xóa được tệp mục lục bài giảng ({exc}).", status_code=500) from exc
+
+        conn.execute(
+            "UPDATE lessons SET lecture_toc_json = NULL, lecture_toc_rel_path = NULL, updated_at = ? WHERE id = ?",
+            (utc_now_iso(), int(row["id"])),
+        )
+        if row["source_dir"]:
+            lecture_rel = ((courses_root / row["source_dir"]) / "lecture.md").resolve().relative_to(courses_root).as_posix()
+            conn.execute(
+                "UPDATE resources SET toc_json = NULL, toc_rel_path = NULL WHERE lesson_id = ? AND rel_path = ?",
+                (int(row["id"]), lecture_rel),
+            )
+
+    return {
+        "deleted": True,
+        "lesson_key": f"{row['subject_id']}::{row['code']}",
+        "removed_file": removed_file,
     }

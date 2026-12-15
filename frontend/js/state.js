@@ -97,12 +97,14 @@ export function hasUnsavedChanges() {
   return dirtyCount > 0;
 }
 
-window.addEventListener('beforeunload', (event) => {
-  if (dirtyCount > 0) {
-    event.preventDefault();
-    event.returnValue = '';
-  }
-});
+if (typeof window !== 'undefined') {
+  window.addEventListener('beforeunload', (event) => {
+    if (dirtyCount > 0) {
+      event.preventDefault();
+      event.returnValue = '';
+    }
+  });
+}
 
 export function showToast(message, kind = 'info', durationMs = 3200) {
   const root = document.getElementById('toast-root');
