@@ -258,3 +258,14 @@ Nhánh phát triển: `feat/lms-v2` (tách từ commit gốc `854b9a4` trên `ma
   - Tài nguyên: `lms-hub-dev` RAM `51.89MiB / 768MiB (6.76%)`, CPU `0.50%`, kích thước image `264.9 MB`, `frontend/` `1.1 MB`.
   - 9 ảnh chụp màn hình nén (<= 300 KB mỗi ảnh) lưu tại `docs/screens/`: `attempt-{375,820,1280}.png` (45K/53K/110K), `board-{375,820,1280}.png` (34K/49K/64K), `library-{375,820,1280}.png` (64K/136K/124K).
   - Đã dọn sạch container/image dev (`lms-hub-dev`, `lms-hub:dev`), `data-dev/`, `drive_data_dev/`, `/tmp/pw-venv`, `/tmp/gas-ref`, `/tmp/lms-mig002`, `/tmp/lms-e2e-files`, khởi động lại production `lms-hub` (`GET /api/health` trả `200 OK`, `db_ok: true`, `drive_writable: true`).
+
+---
+
+## Vòng 3 (ui3): Workspace STEM, Tổng quan câu hỏi, Tài liệu thông minh (2026-12-15)
+
+### Phase 0: Chuẩn bị
+- **Nhánh**: `feat/ui3-workspace` tách từ `main` (`205b845`).
+- **Mốc kiểm thử trước khi sửa**:
+  - `.venv/bin/pytest -q`: `50 passed, 1 warning in 7.04s`.
+  - `node --test tests/js/*.test.mjs`: `17 passed, 0 failed in 345.15ms`.
+- **Tài liệu đã lưu**: `docs/04-prompt-agy-ui3.md` (bản sao đặc tả v3), `docs/UI3_PLAN.md` (kế hoạch kiến trúc & sở hữu tệp Phase 0–8).
