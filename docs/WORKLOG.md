@@ -228,3 +228,15 @@ Nhánh phát triển: `feat/lms-v2` (tách từ commit gốc `854b9a4` trên `ma
   - `node --test tests/js/*.test.mjs`: `17 passed, 0 failed` (366ms).
   - Kiểm tra vệ sinh (0 emoji, 0 CDN): `HYGIENE_OK`.
   - `.venv/bin/pytest -q`: `50 passed, 1 warning in 6.47s`.
+
+### Phase 4: Giao diện Thư viện 3 tầng quản lý được & tích hợp Môn học / Bài học
+- **Đã tạo/cập nhật**:
+  - `frontend/js/views/library.js`, `frontend/css/library.css`: trang `#/library` quản lý đầy đủ 3 tầng (`Dùng chung`, `Môn học · <tên>`, `Bài học · <mã> <tên>`), lọc theo phạm vi/môn/bài phụ thuộc nhau và lưu trạng thái trên hash query (`#/library?scope=...&subject=...&lesson=...`), tìm kiếm trễ 250ms không phân biệt dấu, lọc loại tệp, xem trước trực tiếp (Markdown/PDF >= 65dvh/ảnh), đổi tên hiển thị, đặt/bỏ mặc định (tầng bài), xóa mềm + tab `Thùng rác` có khôi phục và ghi chú xóa hẳn `courses/_trash/`, hộp thoại tải nhiều tệp kèm tiến độ & báo lỗi từng tệp + tab soạn/xem trước Ghi chú Markdown, nút nổi `+ Thêm` & menu `...` gọn trên điện thoại.
+  - `frontend/js/router.js`, `frontend/js/app.js`, `frontend/index.html`: bổ sung mục điều hướng `Thư viện` (giữa `Trang chủ` và `Đồng bộ`), nạp `css/library.css`, bổ sung `'library'` vào danh sách tự tải lại khi Auto-Sync cập nhật.
+  - `frontend/js/views/subject.js`: tab `Thư viện` hiện đủ 3 tầng (Dùng chung, Môn học, nhóm từng bài tầng 3) kèm số đếm và liên kết `Quản lý trong Thư viện` đã lọc sẵn môn.
+  - `frontend/js/views/lesson.js`: tab `Tài liệu` gộp đủ 3 tầng (`with_parents=1`), nút `Thêm tài liệu cho bài này` mở hộp thoại tải lên đặt sẵn phạm vi bài và liên kết `Quản lý trong Thư viện`.
+- **Kiểm chứng**:
+  - `node --check`: đạt.
+  - `node --test tests/js/*.test.mjs`: `17 passed, 0 failed`.
+  - Kiểm tra vệ sinh (0 emoji, 0 CDN): `HYGIENE_OK`.
+  - `.venv/bin/pytest -q`: `50 passed, 1 warning in 6.33s`.

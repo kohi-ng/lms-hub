@@ -64,8 +64,15 @@ export async function renderSubject(container, { subjectId }) {
   container.innerHTML = `<div class="loading-screen">Đang tải thông tin môn học...</div>`;
 
   let data;
+  let subjectAndLessonRes = [];
   try {
-    data = await api.subjectDetail(subjectId);
+    [data, subjectAndLessonRes] = await Promise.all([
+      api.subjectDetail(subjectId),
+      api
+        .library({ subject_id: subjectId })
+        .then((r) => r.resources || [])
+        .catch(() => []),
+    ]);
   } catch (err) {
     container.innerHTML = `
       <div class="alert alert-err stack">
@@ -83,7 +90,24 @@ export async function renderSubject(container, { subjectId }) {
   const subject = data.subject;
   const lessons = data.lessons || [];
   const globalLib = data.library?.global || [];
-  const subjectLib = data.library?.subject || [];
+  const subjectLib = subjectAndLessonRes.filter((r) => r.scope === 'subject');
+  const fallbackSubjectLib = subjectLib.length > 0 ? subjectLib : data.library?.subject || [];
+  const lessonLibItems = subjectAndLessonRes.filter((r) => r.scope === 'lesson');
+  const lessonLibGroups = new Map();
+  for (const r of lessonLibItems) {
+    const code = r.lesson_code || 'Khác';
+    if (!lessonLibGroups.has(code)) {
+      lessonLibGroups.set(code, {
+        code,
+        title: r.lesson_title || '',
+        items: [],
+      });
+    }
+    lessonLibGroups.get(code).items.push(r);
+  }
+  const allLibLookup = new Map();
+  [...globalLib, ...fallbackSubjectLib, ...lessonLibItems].forEach((r) => allLibLookup.set(String(r.id), r));
+  const totalLibCount = globalLib.length + fallbackSubjectLib.length + lessonLibItems.length;
   const color = safeHexColor(subject.color);
   let activeTab = 'lessons';
 
@@ -124,16 +148,22 @@ export async function renderSubject(container, { subjectId }) {
       }
       return `
         <div class="card stack-sm">
-          <h3 class="section-title" style="margin:0">${escapeHtml(title)}</h3>
+          <div class="row-between">
+            <h3 class="section-title" style="margin:0">${escapeHtml(title)}</h3>
+            <span class="chip">${items.length}</span>
+          </div>
           ${items
             .map(
-              (r, idx) => `
+              (r) => `
               <div class="row-between" style="padding:8px 0;border-top:1px solid var(--border)">
                 <div style="min-width:0">
-                  <div><strong>${escapeHtml(r.title)}</strong></div>
+                  <div class="row-wrap">
+                    <strong>${escapeHtml(r.title)}</strong>
+                    ${r.is_default ? '<span class="chip chip-accent">Mặc định</span>' : ''}
+                  </div>
                   <div class="small muted">${escapeHtml(r.kind.toUpperCase())} · <span class="mono">${escapeHtml(r.rel_path)}</span></div>
                 </div>
-                <button class="btn btn-sm preview-lib-btn" data-scope="${r.scope}" data-idx="${idx}" type="button">${icon('file')} Xem</button>
+                <button class="btn btn-sm preview-lib-btn" data-res-id="${escapeHtml(String(r.id))}" type="button">${icon('file')} Xem</button>
               </div>
             `
             )
@@ -142,10 +172,24 @@ export async function renderSubject(container, { subjectId }) {
       `;
     };
 
+    const lessonTierHtml =
+      lessonLibGroups.size === 0
+        ? `<div class="card small muted">Tài liệu theo từng bài học (Tầng 3): chưa có tài liệu.</div>`
+        : Array.from(lessonLibGroups.values())
+            .map((g) => renderResList(`Bài học · ${g.code}${g.title ? ` — ${g.title}` : ''} (Tầng 3)`, g.items))
+            .join('');
+
     const libraryHtml = `
       <div class="stack">
-        ${renderResList('Thư viện môn học (Tầng 2)', subjectLib)}
+        <div class="row-between">
+          <span class="small muted">Hiển thị đủ 3 tầng tài liệu của môn ${escapeHtml(subject.id)}.</span>
+          <a class="btn btn-sm btn-primary" href="#/library?scope=subject&subject=${encodeURIComponent(subject.id)}">
+            ${icon('folder')} Quản lý trong Thư viện
+          </a>
+        </div>
         ${renderResList('Thư viện dùng chung (Tầng 1)', globalLib)}
+        ${renderResList(`Thư viện môn học · ${subject.title} (Tầng 2)`, fallbackSubjectLib)}
+        ${lessonTierHtml}
       </div>
     `;
 
@@ -173,7 +217,7 @@ export async function renderSubject(container, { subjectId }) {
 
         <div class="tabs" role="tablist">
           <button class="tab-btn ${activeTab === 'lessons' ? 'active' : ''}" data-tab="lessons" type="button">Danh sách bài (${lessons.length})</button>
-          <button class="tab-btn ${activeTab === 'library' ? 'active' : ''}" data-tab="library" type="button">Thư viện (${subjectLib.length + globalLib.length})</button>
+          <button class="tab-btn ${activeTab === 'library' ? 'active' : ''}" data-tab="library" type="button">Thư viện (${totalLibCount})</button>
         </div>
 
         <div>${activeTab === 'lessons' ? lessonsHtml : libraryHtml}</div>
@@ -189,8 +233,7 @@ export async function renderSubject(container, { subjectId }) {
 
     container.querySelectorAll('.preview-lib-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const list = btn.dataset.scope === 'global' ? globalLib : subjectLib;
-        const item = list[Number(btn.dataset.idx)];
+        const item = allLibLookup.get(btn.dataset.resId);
         if (item) openResourcePreviewModal(item);
       });
     });

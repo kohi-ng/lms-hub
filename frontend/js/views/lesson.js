@@ -3,6 +3,7 @@ import { icon } from '../icons.js';
 import { escapeHtml, renderSafeMarkdown } from '../md.js';
 import { navigate } from '../router.js';
 import { formatDateTime, formatScore, prefs, showToast } from '../state.js';
+import { openLibraryUploadModal } from './library.js';
 import { openResourcePreviewModal } from './subject.js';
 
 export async function renderLesson(container, { subjectId, code }, query) {
@@ -10,11 +11,16 @@ export async function renderLesson(container, { subjectId, code }, query) {
 
   let lesson;
   let history = null;
+  let tieredResources = [];
   try {
     [lesson, history] = await Promise.all([
       api.lessonDetail(subjectId, code),
       api.lessonHistory(subjectId, code).catch(() => null),
     ]);
+    const libResp = await api
+      .library({ lesson_key: lesson.lesson_key, with_parents: true })
+      .catch(() => ({ resources: lesson.resources || [] }));
+    tieredResources = libResp.resources || [];
   } catch (err) {
     container.innerHTML = `
       <div class="alert alert-err stack">
@@ -34,9 +40,19 @@ export async function renderLesson(container, { subjectId, code }, query) {
   let timerEnabled = prefs.getTimerEnabled();
   let timerMinutes = prefs.getTimerMinutes();
 
+  async function reloadResources() {
+    try {
+      const libResp = await api.library({ lesson_key: lesson.lesson_key, with_parents: true });
+      tieredResources = libResp.resources || [];
+      draw();
+    } catch (_err) {
+      // Keep current list on transient error
+    }
+  }
+
   function draw() {
     const activeAtt = lesson.active_attempt;
-    const resources = lesson.resources || [];
+    const resources = tieredResources;
     const attempts = history?.attempts || [];
 
     let tabBody = '';
@@ -45,28 +61,57 @@ export async function renderLesson(container, { subjectId, code }, query) {
         ? `<article class="card md-body" id="lecture-md-box"></article>`
         : `<div class="card empty-state">Bài này chưa có tệp <code>lecture.md</code>. Xem thêm ở tab Tài liệu hoặc chuyển sang Làm bài.</div>`;
     } else if (activeTab === 'materials') {
-      tabBody =
-        resources.length === 0
-          ? `<div class="card empty-state">Chưa có tài liệu đính kèm cho bài này.</div>`
-          : `<div class="card stack-sm">
-              ${resources
-                .map(
-                  (r, idx) => `
-                  <div class="row-between" style="padding:8px 0;border-top:${idx === 0 ? 'none' : '1px solid var(--border)'}">
-                    <div style="min-width:0">
-                      <div class="row-wrap">
-                        <strong>${escapeHtml(r.title)}</strong>
-                        <span class="chip">${escapeHtml(r.scope)}</span>
-                        ${r.is_default ? '<span class="chip chip-accent">Mặc định</span>' : ''}
+      const tierGroups = [
+        { key: 'lesson', label: 'Tài liệu bài học này (Tầng 3)', items: resources.filter((r) => r.scope === 'lesson') },
+        { key: 'subject', label: 'Thư viện môn học (Tầng 2)', items: resources.filter((r) => r.scope === 'subject') },
+        { key: 'global', label: 'Thư viện dùng chung (Tầng 1)', items: resources.filter((r) => r.scope === 'global') },
+      ].filter((g) => g.items.length > 0);
+
+      tabBody = `
+        <div class="stack">
+          <div class="row-between">
+            <button id="lesson-add-mat-btn" class="btn btn-sm btn-primary" type="button">
+              ${icon('plus')} Thêm tài liệu cho bài này
+            </button>
+            <a class="btn btn-sm" href="#/library?scope=lesson&subject=${encodeURIComponent(lesson.subject_id)}&lesson=${encodeURIComponent(lesson.code)}">
+              ${icon('folder')} Quản lý trong Thư viện
+            </a>
+          </div>
+          ${
+            tierGroups.length === 0
+              ? `<div class="card empty-state">Chưa có tài liệu đính kèm cho bài này.</div>`
+              : tierGroups
+                  .map(
+                    (g) => `
+                    <div class="card stack-sm">
+                      <div class="row-between">
+                        <h3 class="section-title" style="margin:0">${escapeHtml(g.label)}</h3>
+                        <span class="chip">${g.items.length}</span>
                       </div>
-                      <div class="small muted mono">${escapeHtml(r.rel_path)}</div>
+                      ${g.items
+                        .map(
+                          (r) => `
+                          <div class="row-between" style="padding:8px 0;border-top:1px solid var(--border)">
+                            <div style="min-width:0">
+                              <div class="row-wrap">
+                                <strong>${escapeHtml(r.title)}</strong>
+                                <span class="chip">${escapeHtml(r.kind.toUpperCase())}</span>
+                                ${r.is_default ? '<span class="chip chip-accent">Mặc định</span>' : ''}
+                              </div>
+                              <div class="small muted mono">${escapeHtml(r.rel_path)}</div>
+                            </div>
+                            <button class="btn btn-sm lesson-res-btn" data-res-id="${escapeHtml(String(r.id))}" type="button">${icon('file')} Xem</button>
+                          </div>
+                        `
+                        )
+                        .join('')}
                     </div>
-                    <button class="btn btn-sm lesson-res-btn" data-idx="${idx}" type="button">${icon('file')} Xem</button>
-                  </div>
-                `
-                )
-                .join('')}
-            </div>`;
+                  `
+                  )
+                  .join('')
+          }
+        </div>
+      `;
     } else if (activeTab === 'practice') {
       const mcqCount = lesson.questions.filter((q) => q.type === 'mcq').length;
       const essayCount = lesson.questions.filter((q) => q.type !== 'mcq').length;
@@ -222,8 +267,17 @@ export async function renderLesson(container, { subjectId, code }, query) {
 
     container.querySelectorAll('.lesson-res-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const res = resources[Number(btn.dataset.idx)];
+        const res = resources.find((r) => String(r.id) === btn.dataset.resId);
         if (res) openResourcePreviewModal(res);
+      });
+    });
+
+    container.querySelector('#lesson-add-mat-btn')?.addEventListener('click', () => {
+      openLibraryUploadModal({
+        defaultScope: 'lesson',
+        defaultSubjectId: lesson.subject_id,
+        defaultLessonCode: lesson.code,
+        onDone: () => reloadResources(),
       });
     });
 

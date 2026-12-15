@@ -5,13 +5,14 @@ import { applyTheme, hasUnsavedChanges, prefs, showToast } from './state.js';
 import { renderAttempt } from './views/attempt.js';
 import { renderHome } from './views/home.js';
 import { renderLesson } from './views/lesson.js';
+import { renderLibrary } from './views/library.js';
 import { renderResult } from './views/result.js';
 import { renderReview } from './views/review.js';
 import { renderSettings } from './views/settings.js';
 import { renderSubject } from './views/subject.js';
 import { renderSync } from './views/sync.js';
 
-const AUTO_REFRESH_ROUTES = new Set(['home', 'subject', 'lesson', 'review', 'sync']);
+const AUTO_REFRESH_ROUTES = new Set(['home', 'library', 'subject', 'lesson', 'review', 'sync']);
 const SYNC_POLL_INTERVAL_MS = 15000;
 
 let activeCleanup = null;
@@ -43,6 +44,9 @@ function renderShell(routeName) {
       <nav class="topbar-right nav-links" aria-label="Điều hướng chính">
         <a class="nav-btn ${routeName === 'home' ? 'active' : ''}" href="#/" title="Trang chủ">
           ${icon('home')} <span class="nav-label">Trang chủ</span>
+        </a>
+        <a class="nav-btn ${routeName === 'library' ? 'active' : ''}" href="#/library" title="Thư viện tài liệu">
+          ${icon('folder')} <span class="nav-label">Thư viện</span>
         </a>
         <a class="nav-btn ${routeName === 'sync' ? 'active' : ''}" href="#/sync" title="Đồng bộ dữ liệu">
           ${icon('sync')} <span class="nav-label">Đồng bộ</span>
@@ -85,6 +89,8 @@ async function mountCurrentRoute() {
   let cleanup = null;
   if (route.name === 'home') {
     await renderHome(viewRoot);
+  } else if (route.name === 'library') {
+    await renderLibrary(viewRoot, route.params, route.query);
   } else if (route.name === 'subject') {
     await renderSubject(viewRoot, route.params);
   } else if (route.name === 'lesson') {

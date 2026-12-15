@@ -2,6 +2,7 @@
 
 const ROUTES = [
   { name: 'home', pattern: /^\/?$/ },
+  { name: 'library', pattern: /^\/library\/?$/ },
   { name: 'sync', pattern: /^\/sync\/?$/ },
   { name: 'settings', pattern: /^\/settings\/?$/ },
   { name: 'subject', pattern: /^\/subjects\/([^/]+)\/?$/, keys: ['subjectId'] },
