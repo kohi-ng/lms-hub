@@ -109,3 +109,12 @@ Nhánh phát triển: `feat/lms-v2` (tách từ commit gốc `854b9a4` trên `ma
   - `backend/main.py`: ASGI `StripPrefixMiddleware("/lms")`, đủ 20 endpoint REST + `/api/docs` + phục vụ tĩnh `frontend/`.
   - `docs/API.md`: đóng băng hợp đồng API cho toàn bộ 20 endpoint.
 - **Kiểm chứng**: smoke-test `.venv` xác nhận đủ 20 đường dẫn trong `/api/openapi.json`, `/api/health`, `/lms/api/health`, `/api/docs` đều trả `200 OK`.
+
+---
+
+## Phase 4: Bộ test `pytest` 10 nhóm (2026-12-15)
+
+- **Đã tạo**: `pytest.ini`, `tests/conftest.py`, `tests/test_migrations.py`, `tests/test_importer.py`, `tests/test_anti_leak.py`, `tests/test_attempts.py`, `tests/test_export.py`, `tests/test_review_and_scoring.py`, `tests/test_attachments_and_files.py`, `tests/test_prefix_and_health.py`.
+- **Môi trường**: `.venv` trên host (không nằm trong Docker image), dùng `tmp_path` độc lập cho từng test.
+- **Kết quả chạy thật (`.venv/bin/pytest -q`)**:
+  - `38 passed, 1 warning in 2.44s` (0 failed, 0 skipped).
