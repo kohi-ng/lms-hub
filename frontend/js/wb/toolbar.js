@@ -57,6 +57,7 @@ export function createWriteboardToolbar(mountEl, popoverHostEl, handlers) {
     bgColor: '#ffffff',
     bgPattern: 'grid',
     selectedKind: null,
+    selectedCount: 0,
   };
 
   let recentColors = loadRecentColors();
@@ -67,7 +68,7 @@ export function createWriteboardToolbar(mountEl, popoverHostEl, handlers) {
   mountEl.innerHTML = `
     <div class="wb-toolbar-track" role="toolbar" aria-label="Công cụ bảng viết">
       <div class="wb-tb-group" data-group="tools">
-        <button class="wb-tb-btn" type="button" data-tool="select" title="Chọn (V)">${icon('cursor')}</button>
+        <button class="wb-tb-btn" type="button" data-tool="select" title="Chọn / Khoanh vùng chữ nhật (V)">${icon('cursor')}</button>
         <button class="wb-tb-btn" type="button" data-tool="pen" title="Bút (P)">${icon('pen')}</button>
         <button class="wb-tb-btn" type="button" data-tool="highlighter" title="Bút dạ quang (H)">${icon('highlighter')}</button>
         <button class="wb-tb-btn" type="button" data-tool="eraser" title="Tẩy theo nét (E)">${icon('eraser')}</button>
@@ -92,6 +93,7 @@ export function createWriteboardToolbar(mountEl, popoverHostEl, handlers) {
         <button class="wb-tb-btn wb-tb-chip" type="button" data-action="alpha" title="Độ mờ nét (100% / 60% / 35%)">100%</button>
         <button class="wb-tb-btn wb-tb-chip" type="button" data-action="fill" title="Tô nền hình" hidden>Tô nền</button>
         <button class="wb-tb-btn wb-tb-chip" type="button" data-action="bold" title="Chữ đậm" hidden><strong>B</strong></button>
+        <button class="wb-tb-btn wb-tb-danger" type="button" data-action="delete-selected" title="Xóa đối tượng đã chọn (Del)" hidden>${icon('trash')}</button>
       </div>
 
       <span class="wb-tb-sep" aria-hidden="true"></span>
@@ -101,7 +103,7 @@ export function createWriteboardToolbar(mountEl, popoverHostEl, handlers) {
         <button class="wb-tb-btn" type="button" data-action="redo" title="Làm lại (Ctrl+Y)">${icon('redo')}</button>
       </div>
 
-      <span class="wb-tb-sep" aria-hidden="true"></span>
+      <span class="wb-tb-sep" data-sep="pages" aria-hidden="true"></span>
 
       <div class="wb-tb-group" data-group="pages">
         <button class="wb-tb-btn" type="button" data-action="prev-page" title="Trang trước">${icon('chevronLeft')}</button>
@@ -126,6 +128,7 @@ export function createWriteboardToolbar(mountEl, popoverHostEl, handlers) {
   const alphaBtn = mountEl.querySelector('[data-action="alpha"]');
   const fillBtn = mountEl.querySelector('[data-action="fill"]');
   const boldBtn = mountEl.querySelector('[data-action="bold"]');
+  const deleteSelBtn = mountEl.querySelector('[data-action="delete-selected"]');
   const undoBtn = mountEl.querySelector('[data-action="undo"]');
   const redoBtn = mountEl.querySelector('[data-action="redo"]');
   const prevPageBtn = mountEl.querySelector('[data-action="prev-page"]');
@@ -140,8 +143,7 @@ export function createWriteboardToolbar(mountEl, popoverHostEl, handlers) {
   popoverHostEl.appendChild(popoverEl);
 
   function renderColors() {
-    const compact = mountEl.classList.contains('is-dock-mode');
-    const all = compact ? SWATCHES.slice(0, 4) : [...SWATCHES, ...recentColors];
+    const all = [...SWATCHES, ...recentColors];
     colorsGroup.innerHTML = all
       .map(
         (hex) => `
@@ -155,9 +157,7 @@ export function createWriteboardToolbar(mountEl, popoverHostEl, handlers) {
           ></button>
         `
       )
-      .join('') + (compact
-        ? `<button class="wb-tb-btn wb-palette-btn" type="button" data-action="color-menu" title="Bảng màu" aria-label="Mở bảng màu">${icon('more')}</button>`
-        : '');
+      .join('');
   }
 
   function selectColor(hex) {
@@ -188,8 +188,9 @@ export function createWriteboardToolbar(mountEl, popoverHostEl, handlers) {
     renderColors();
 
     const kind = effectiveKind();
-    const showWidth = kind !== 'select' && kind !== 'ruler' && kind !== 'protractor' && kind !== 'image';
-    const showAlpha = kind !== 'select' && kind !== 'eraser' && kind !== 'highlighter' && kind !== 'image';
+    const multiSelected = state.tool === 'select' && Number(state.selectedCount || 0) > 1;
+    const showWidth = multiSelected || (kind !== 'select' && kind !== 'ruler' && kind !== 'protractor' && kind !== 'image');
+    const showAlpha = multiSelected || (kind !== 'select' && kind !== 'eraser' && kind !== 'highlighter' && kind !== 'image');
     const showFill = kind === 'rect' || kind === 'ellipse';
     const showBold = kind === 'text';
 
@@ -204,6 +205,11 @@ export function createWriteboardToolbar(mountEl, popoverHostEl, handlers) {
 
     boldBtn.hidden = !showBold;
     boldBtn.classList.toggle('is-active', Boolean(state.bold));
+
+    deleteSelBtn.hidden = !(Number(state.selectedCount || 0) > 0);
+    deleteSelBtn.title = state.selectedCount > 1
+      ? `Xóa ${state.selectedCount} đối tượng đã chọn (Del)`
+      : 'Xóa đối tượng đã chọn (Del)';
 
     undoBtn.disabled = !state.canUndo;
     redoBtn.disabled = !state.canRedo;
@@ -255,20 +261,6 @@ export function createWriteboardToolbar(mountEl, popoverHostEl, handlers) {
       return;
     }
 
-    if (openPopover === 'colors') {
-      const all = [...SWATCHES, ...recentColors];
-      popoverEl.innerHTML = `
-        <div class="wb-pop-head">
-          <strong>Màu nét</strong>
-          <button class="btn btn-sm btn-ghost" type="button" data-pop="close">Đóng</button>
-        </div>
-        <div class="wb-palette-grid">
-          ${all.map((hex) => `<button class="wb-swatch ${state.color.toLowerCase() === hex.toLowerCase() ? 'is-active' : ''}" type="button" data-pop="color:${escapeHtml(hex)}" style="--swatch:${escapeHtml(hex)}" title="Màu ${escapeHtml(hex)}" aria-label="Màu ${escapeHtml(hex)}"></button>`).join('')}
-        </div>
-      `;
-      return;
-    }
-
     if (openPopover === 'shortcuts') {
       popoverEl.innerHTML = `
         <div class="wb-pop-head">
@@ -276,7 +268,8 @@ export function createWriteboardToolbar(mountEl, popoverHostEl, handlers) {
           <button class="btn btn-sm btn-ghost" type="button" data-pop="close">Đóng</button>
         </div>
         <div class="wb-shortcut-grid small">
-          <div><kbd>V</kbd> Chọn</div>
+          <div><kbd>V</kbd> Chọn / Kéo vùng chữ nhật</div>
+          <div><kbd>Ctrl+A</kbd> Chọn tất cả</div>
           <div><kbd>P</kbd> Bút</div>
           <div><kbd>H</kbd> Dạ quang</div>
           <div><kbd>E</kbd> Tẩy</div>
@@ -434,9 +427,8 @@ export function createWriteboardToolbar(mountEl, popoverHostEl, handlers) {
         const idx = ALPHA_LEVELS.findIndex((lv) => Math.abs(lv - state.alpha) < 0.05);
         const next = ALPHA_LEVELS[(idx + 1) % ALPHA_LEVELS.length];
         handlers.onAlpha?.(next);
-      } else if (act === 'color-menu') {
-        openPopover = openPopover === 'colors' ? null : 'colors';
-        renderPopover();
+      } else if (act === 'delete-selected') {
+        handlers.onDeleteSelected?.();
       } else if (act === 'fill') {
         handlers.onFill?.(!state.fill);
       } else if (act === 'bold') {
@@ -521,6 +513,10 @@ export function createWriteboardToolbar(mountEl, popoverHostEl, handlers) {
       renderState();
       if (scrollTool) scrollActiveToolIntoView();
     },
+    togglePages() {
+      openPopover = openPopover === 'pages' ? null : 'pages';
+      renderPopover();
+    },
     toggleShortcuts() {
       openPopover = openPopover === 'shortcuts' ? null : 'shortcuts';
       renderPopover();
@@ -529,9 +525,8 @@ export function createWriteboardToolbar(mountEl, popoverHostEl, handlers) {
     isPopoverOpen() {
       return Boolean(openPopover);
     },
-    setDockMode(value) {
-      mountEl.classList.toggle('is-dock-mode', Boolean(value));
-      renderState();
+    setDockMode(mode) {
+      mountEl.dataset.dockMode = String(mode || 'bottom');
       updateEdgeFade();
     },
     destroy() {

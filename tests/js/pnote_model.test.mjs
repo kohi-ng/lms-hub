@@ -12,11 +12,17 @@ import {
   clampMoveDelta,
   clampPointToPage,
   createEmptyDoc,
+  findItemsInRect,
   getPageSpec,
+  groupBounds,
   isPointInPage,
   itemBounds,
+  itemIntersectsRect,
   normalizeDoc,
+  normalizeRect,
   pointWidth,
+  rectsIntersect,
+  segmentIntersectsRect,
   serializeDoc,
   translateItem,
 } from '../../frontend/js/wb/model.js';
@@ -154,4 +160,38 @@ test('HistoryStack supports up to 200 undo/redo steps and coalescing', () => {
   assert.equal(pushed2, false);
   assert.equal(pushed3, true);
   assert.equal(h.undoStack.length, 2);
+});
+
+test('marquee rectangle selection detects intersecting strokes, shapes, and computes groupBounds', () => {
+  const rect = normalizeRect(120, 120, 40, 40);
+  assert.deepEqual(rect, { x: 40, y: 40, w: 80, h: 80 });
+  assert.equal(rectsIntersect(rect, { x: 100, y: 100, w: 40, h: 40 }), true);
+  assert.equal(rectsIntersect(rect, { x: 200, y: 200, w: 20, h: 20 }), false);
+
+  // Diagonal crossing without endpoints inside rect
+  assert.equal(segmentIntersectsRect(0, 140, 140, 0, rect), true);
+  assert.equal(segmentIntersectsRect(0, 10, 200, 10, rect), false);
+
+  const items = [
+    // 0: stroke inside rect
+    { k: 'stroke', c: '#25283a', w: 3, a: 1, p: [[50, 50, 0.5], [90, 90, 0.5]] },
+    // 1: L-shaped stroke whose AABB overlaps rect, but actual segments stay outside [40..120, 40..120]
+    { k: 'stroke', c: '#25283a', w: 2, a: 1, p: [[10, 10, 0.5], [10, 160, 0.5], [160, 160, 0.5]] },
+    // 2: rect overlapping marquee
+    { k: 'rect', c: '#e11d48', w: 2, a: 1, p: [[110, 110, 0.5], [170, 150, 0.5]] },
+    // 3: text far outside
+    { k: 'text', c: '#25283a', w: 18, a: 1, t: 'Far', p: [[300, 300, 0.5]] },
+  ];
+
+  assert.equal(itemIntersectsRect(items[0], rect), true);
+  assert.equal(itemIntersectsRect(items[1], rect), false);
+  assert.equal(itemIntersectsRect(items[2], rect), true);
+  assert.equal(itemIntersectsRect(items[3], rect), false);
+
+  const hits = findItemsInRect(items, rect);
+  assert.deepEqual(hits, [0, 2]);
+
+  const gb = groupBounds([items[0], items[2]]);
+  assert.deepEqual(gb, { x: 50, y: 50, w: 120, h: 100 });
+  assert.equal(groupBounds([]), null);
 });

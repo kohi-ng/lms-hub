@@ -390,6 +390,128 @@ export function hitTestItems(items, x, y, tol = 10) {
   return -1;
 }
 
+export function normalizeRect(x1, y1, x2, y2) {
+  const minX = Math.min(x1, x2);
+  const minY = Math.min(y1, y2);
+  return {
+    x: minX,
+    y: minY,
+    w: Math.abs(x2 - x1),
+    h: Math.abs(y2 - y1),
+  };
+}
+
+export function rectsIntersect(a, b, tol = 0) {
+  if (!a || !b) return false;
+  return (
+    a.x <= b.x + b.w + tol &&
+    a.x + a.w + tol >= b.x &&
+    a.y <= b.y + b.h + tol &&
+    a.y + a.h + tol >= b.y
+  );
+}
+
+function pointInRect(px, py, rect) {
+  return px >= rect.x && px <= rect.x + rect.w && py >= rect.y && py <= rect.y + rect.h;
+}
+
+function segmentsCross(ax, ay, bx, by, cx, cy, dx, dy) {
+  const ccw = (p1x, p1y, p2x, p2y, p3x, p3y) => (p3y - p1y) * (p2x - p1x) - (p2y - p1y) * (p3x - p1x);
+  const d1 = ccw(ax, ay, bx, by, cx, cy);
+  const d2 = ccw(ax, ay, bx, by, dx, dy);
+  const d3 = ccw(cx, cy, dx, dy, ax, ay);
+  const d4 = ccw(cx, cy, dx, dy, bx, by);
+  if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) {
+    return true;
+  }
+  const onSeg = (p1x, p1y, p2x, p2y, qx, qy) =>
+    qx >= Math.min(p1x, p2x) - 1e-6 &&
+    qx <= Math.max(p1x, p2x) + 1e-6 &&
+    qy >= Math.min(p1y, p2y) - 1e-6 &&
+    qy <= Math.max(p1y, p2y) + 1e-6;
+  if (Math.abs(d1) < 1e-6 && onSeg(ax, ay, bx, by, cx, cy)) return true;
+  if (Math.abs(d2) < 1e-6 && onSeg(ax, ay, bx, by, dx, dy)) return true;
+  if (Math.abs(d3) < 1e-6 && onSeg(cx, cy, dx, dy, ax, ay)) return true;
+  if (Math.abs(d4) < 1e-6 && onSeg(cx, cy, dx, dy, bx, by)) return true;
+  return false;
+}
+
+export function segmentIntersectsRect(ax, ay, bx, by, rect) {
+  if (!rect) return false;
+  if (pointInRect(ax, ay, rect) || pointInRect(bx, by, rect)) return true;
+  const rx1 = rect.x;
+  const ry1 = rect.y;
+  const rx2 = rect.x + rect.w;
+  const ry2 = rect.y + rect.h;
+  return (
+    segmentsCross(ax, ay, bx, by, rx1, ry1, rx2, ry1) ||
+    segmentsCross(ax, ay, bx, by, rx2, ry1, rx2, ry2) ||
+    segmentsCross(ax, ay, bx, by, rx2, ry2, rx1, ry2) ||
+    segmentsCross(ax, ay, bx, by, rx1, ry2, rx1, ry1)
+  );
+}
+
+export function itemIntersectsRect(item, rect) {
+  if (!item || !rect || !Array.isArray(item.p) || !item.p.length) return false;
+  const tol = item.k === 'stroke' || item.k === 'line' || item.k === 'arrow' ? Math.max(2, (Number(item.w) || 3) * 0.5) : 0;
+  const b = itemBounds(item);
+  if (!rectsIntersect(b, rect, tol)) return false;
+
+  const expanded = tol > 0
+    ? { x: rect.x - tol, y: rect.y - tol, w: rect.w + tol * 2, h: rect.h + tol * 2 }
+    : rect;
+
+  if (item.k === 'stroke') {
+    const pts = item.p;
+    if (pts.length === 1) return pointInRect(pts[0][0], pts[0][1], expanded);
+    for (let i = 0; i < pts.length - 1; i++) {
+      if (segmentIntersectsRect(pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1], expanded)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  if (item.k === 'line' || item.k === 'arrow') {
+    const p1 = item.p[1] || item.p[0];
+    return segmentIntersectsRect(item.p[0][0], item.p[0][1], p1[0], p1[1], expanded);
+  }
+
+  if (item.k === 'ruler') {
+    const p1 = item.p[1] || [item.p[0][0] + 200, item.p[0][1], 0.5];
+    const rulerRect = { x: rect.x - 18, y: rect.y - 18, w: rect.w + 36, h: rect.h + 36 };
+    return segmentIntersectsRect(item.p[0][0], item.p[0][1], p1[0], p1[1], rulerRect);
+  }
+
+  return true;
+}
+
+export function findItemsInRect(items, rect) {
+  if (!Array.isArray(items) || !rect) return [];
+  const hits = [];
+  for (let i = 0; i < items.length; i++) {
+    if (itemIntersectsRect(items[i], rect)) hits.push(i);
+  }
+  return hits;
+}
+
+export function groupBounds(items) {
+  if (!Array.isArray(items) || !items.length) return null;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const it of items) {
+    const b = itemBounds(it);
+    minX = Math.min(minX, b.x);
+    minY = Math.min(minY, b.y);
+    maxX = Math.max(maxX, b.x + b.w);
+    maxY = Math.max(maxY, b.y + b.h);
+  }
+  if (!Number.isFinite(minX)) return null;
+  return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
+}
+
 export function isPointInPage(x, y, pageSpec) {
   if (!pageSpec || !pageSpec.locked) return true;
   return x >= 0 && y >= 0 && x <= pageSpec.w && y <= pageSpec.h;

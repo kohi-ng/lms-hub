@@ -140,15 +140,21 @@ export function mountFormulaMenu(editor) {
     if (window.innerWidth < 700) { popover.style.top = ''; popover.style.left = ''; return; }
     const rect = button.getBoundingClientRect();
     const width = Math.min(760, window.innerWidth - 16);
+    const measuredH = popover.getBoundingClientRect().height || Math.min(window.innerHeight * 0.74, 540);
     popover.style.left = `${Math.max(8, Math.min(window.innerWidth - width - 8, rect.left - Math.max(0, width - rect.width)))}px`;
-    popover.style.top = `${Math.max(8, Math.min(window.innerHeight - 440, rect.bottom + 6))}px`;
+    const preferredTop = rect.bottom + 6;
+    const maxTop = Math.max(8, window.innerHeight - measuredH - 8);
+    popover.style.top = `${Math.max(8, Math.min(maxTop, preferredTop))}px`;
+  }
+  function onResize() {
+    if (!popover.hidden) place();
   }
   function open() {
     popover.hidden = false;
     popover.classList.add('ui3-popover-open');
     button.setAttribute('aria-expanded', 'true');
-    place();
     render();
+    place();
     popover.querySelector('[data-search]')?.focus();
   }
   function close(restore = true) {
@@ -262,6 +268,7 @@ export function mountFormulaMenu(editor) {
   document.addEventListener('pointerdown', onOutside);
   document.addEventListener('selectionchange', onSelectionChange);
   window.addEventListener('keydown', onGlobalKey);
+  window.addEventListener('resize', onResize);
   return {
     destroy() {
       destroyed = true;
@@ -271,6 +278,7 @@ export function mountFormulaMenu(editor) {
       document.removeEventListener('pointerdown', onOutside);
       document.removeEventListener('selectionchange', onSelectionChange);
       window.removeEventListener('keydown', onGlobalKey);
+      window.removeEventListener('resize', onResize);
       popover.remove(); button.remove();
     },
   };
