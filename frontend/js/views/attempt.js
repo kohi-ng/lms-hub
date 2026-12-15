@@ -3,6 +3,7 @@ import { createQuestionCarousel } from '../components/carousel.js';
 import { createQuestionOverview } from '../components/qoverview.js';
 import { createRefPane } from '../components/refpane.js';
 import { mountStemEditor } from '../editor/stem-editor.js';
+import { mountCalculator } from '../editor/calc-trigger.js';
 import { icon } from '../icons.js';
 import { escapeHtml, renderSafeMarkdown } from '../md.js';
 import { navigate } from '../router.js';
@@ -479,7 +480,8 @@ export async function renderAttempt(container, { attemptId }) {
         onAttachImage(file) { return attachImageFile(file, q, ans); },
         onToast(message, level) { showToast(message, level); },
       });
-      activeSubCleanup = () => { activeStemEditor?.destroy(); activeStemEditor = null; };
+      const calculator = mountCalculator(activeStemEditor, (message, level) => showToast(message, level));
+      activeSubCleanup = () => { calculator.destroy(); activeStemEditor?.destroy(); activeStemEditor = null; };
       return;
     }
 

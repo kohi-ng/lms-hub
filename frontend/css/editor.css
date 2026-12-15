@@ -114,6 +114,39 @@
   .stem-editor.preview-disabled .stem-editor-columns { grid-template-columns: minmax(0, 1fr); }
 }
 
+.calc-popover {
+  position: fixed;
+  z-index: 55;
+  width: min(360px, calc(100vw - 16px));
+  max-height: min(72dvh, 620px);
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-md);
+}
+
+.calc-popover[hidden] { display: none !important; }
+.calc-popover-open { z-index: 55; }
+.calc-popover-head, .calc-settings, .calc-constants, .calc-examples { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; margin-bottom: 9px; }
+.calc-popover-head { justify-content: space-between; }
+.calc-field, .calc-settings > label { display: grid; gap: 4px; color: var(--text-muted); font-size: 0.82rem; }
+.calc-popover input:not([type="checkbox"]), .calc-popover select { min-width: 0; width: 100%; min-height: 40px; border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 6px 8px; background: var(--surface); color: var(--text); }
+.calc-settings > label { flex: 1 1 120px; }
+.calc-settings .calc-check { display: flex; align-items: center; min-height: 40px; }
+.calc-check input { width: 18px; height: 18px; }
+.calc-result { min-height: 38px; margin: 6px 0 10px; padding: 8px; border-radius: var(--radius-sm); background: var(--surface-2); color: var(--text); font-family: var(--font-mono); overflow-wrap: anywhere; }
+.calc-popover .btn { min-height: 40px; }
+.calc-constants .btn { min-width: 42px; }
+.calc-examples { align-items: flex-start; }
+.calc-examples .small { flex-basis: 100%; }
+
+@media (max-width: 699px) {
+  .calc-popover { inset: auto 0 0; width: 100%; max-height: min(76dvh, 680px); border-radius: var(--radius-lg) var(--radius-lg) 0 0; padding: 16px 14px calc(16px + env(safe-area-inset-bottom)); }
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .stem-help-popover { animation: stem-pop-in 120ms ease-out; }
   @keyframes stem-pop-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: translateY(0); } }
