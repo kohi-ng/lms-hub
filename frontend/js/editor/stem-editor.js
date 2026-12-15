@@ -177,6 +177,7 @@ export function mountStemEditor(root, { value = '', onChange = () => {}, onSave 
   }
 
   const previewController = createEditorPreview({ editor, textarea, preview, toggle, errorChip });
+  textarea.addEventListener('keydown', onKeyDown);
   textarea.addEventListener('input', onInput);
   textarea.addEventListener('focus', onFocus);
   textarea.addEventListener('paste', onPaste);
@@ -214,6 +215,7 @@ export function mountStemEditor(root, { value = '', onChange = () => {}, onSave 
       if (destroyed) return;
       destroyed = true;
       previewController.destroy();
+      textarea.removeEventListener('keydown', onKeyDown);
       textarea.removeEventListener('input', onInput);
       textarea.removeEventListener('focus', onFocus);
       textarea.removeEventListener('paste', onPaste);

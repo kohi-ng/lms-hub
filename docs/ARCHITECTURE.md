@@ -48,3 +48,18 @@ Luồng chấm tự luận / thực hành (lab) với Gemini Web:
 | `rclone` dùng `scope = drive.file` | Chỉ thấy tệp do chính rclone tạo; tệp tải tay/Gemini ghi trực tiếp trên Drive web không hiện | Luồng dán kết quả chấm trên web là luồng chính; cảnh báo rõ ở màn Đồng bộ (`POST /api/sync/reviews`). |
 | Gemini Drive picker đọc `.md` | Chưa kiểm chứng thực tế trên Gemini Web | Hỗ trợ biến môi trường `LMS_EXPORT_EXT=txt` để đổi đuôi xuất sang `.txt` mà không sửa mã. |
 | GCP Spot VM bị thu hồi | SSD cục bộ có thể mất khi recreate VM | `lms-backup.timer` sao lưu nóng DB 7 bản lên `~/drive-vegas/backups/lms-hub`; `courses/`, `submissions/`, `reviews/` đồng bộ sẵn trên Drive. |
+
+## 4. Kiến trúc Workspace STEM (v3 / `ui3`)
+
+### Soạn thảo STEM
+- Khối soạn thảo trong màn làm bài (`frontend/js/editor/`) thay `<textarea>` trần bằng bộ soạn thảo Markdown + LaTeX + Hóa học (`mhchem@0.16.11` cục bộ trong `frontend/vendor/katex/mhchem.min.js`) không dùng framework/bundler.
+- Lõi nhập liệu thuần (`textarea-kit.js`) xử lý bọc ký tự, thụt/giảm lề, dán tự động, lịch sử undo/redo riêng và điều phối phím `Tab` theo thứ tự ưu tiên: `(1) phiên tab-stop của snippets` -> `(2) nhảy ô bảng Markdown` -> `(3) thụt lề 2 dấu cách` (nhấn `Esc` trả `Tab` về trình duyệt).
+- Xem trước trực tiếp (`preview.js`) chạy qua `md.js` (`marked` -> `DOMPurify` + `stripUnsafeImages` chỉ cho phép ảnh `api/files/` hoặc `data:image/...;base64,` -> khôi phục KaTeX/`mhchem` có HTML-escape), debounce 180ms với 3 chế độ `Soạn | Tách đôi | Xem trước` và giữ nguyên cấu trúc thẻ khi cuộn.
+- Máy tính nội tuyến (`calc.js` bộ phân tích đệ quy không dùng `eval`/`Function` + `calc-trigger.js`) hỗ trợ gõ biểu thức kết thúc bằng `/=` hoặc `==`, hằng số vật lý/hóa học (`R`, `F`, `N_A`, `h`, `c`, `k_B`, `g`, `pi`, `e`, ...) và làm tròn chữ số có nghĩa.
+- Menu công thức 3 cột (`formula-catalog.js`, `formula-menu.js`, `snippets.js`) phân nhóm Toán/Lý/Hóa/Chung, hỗ trợ tìm kiếm không dấu, phím tắt `Alt+M`, chèn bảng thường hoặc bảng ICE (`table-kit.js`), và dán ảnh trực tiếp từ clipboard (`paste-image.js`) rồi tải lên endpoint đính kèm hiện có.
+
+### Tài liệu: mục lục suy từ heading
+- Bộ đọc tài liệu (`frontend/js/components/docviewer.js`) và khung tài liệu (`refpane.js`) dùng chung một tầng xử lý `stripFrontMatter()` trước khi vừa dựng mục lục vừa render Markdown, tránh lệch vị trí heading khi tệp có YAML front-matter.
+- Mục lục (`doc-toc.js`) suy trực tiếp từ các thẻ heading (`h1`–`h4`) đã render, tạo `id` slug nhất quán không dấu và dùng `IntersectionObserver` để làm nổi bật mục đang đọc, hỗ trợ nhảy mượt đến từng mục mà không cần metadata riêng trong DB hay backend.
+- Tìm kiếm trong tài liệu (`doc-search.js`) chuẩn hóa bỏ dấu tiếng Việt (NFD), đánh dấu khớp trên các text node an toàn (bỏ qua khối `.katex`, `code`, `pre`, `script`, `style`) và cho phép nhảy vòng `Enter` / `Shift+Enter` (`Ctrl+F` khi tiêu điểm ở cột tài liệu).
+- `refpane.js` hỗ trợ mở nhiều tài liệu dạng tab động có nút đóng (lưu vị trí cuộn từng tab theo khóa bài học + tệp), phím tắt `Ctrl+\` bật/tắt khung tài liệu trên cùng (kể cả khi lớp phủ Bảng viết đang mở), kết hợp chế độ Zen (`zen.js`) và hộp công cụ Bảng viết nổi hút 4 cạnh trên màn hình `>= 700px` (`wb/dock.js`).

@@ -71,9 +71,22 @@ export function createZenController({ doc = globalThis.document, win = globalThi
       if (doc.querySelector('.modal-backdrop, .wb-overlay')) return;
       event.preventDefault();
       toggleZen();
-    } else if (active && event.key === 'Escape' && !doc.fullscreenElement && !doc.querySelector('.wb-overlay, .modal-backdrop')) {
+    } else if (
+      active &&
+      event.key === 'Escape' &&
+      !event.defaultPrevented &&
+      !doc.fullscreenElement &&
+      !doc.querySelector('.wb-overlay, .modal-backdrop, .ui3-popover-open, .doc-toc-menu:not([hidden]), [data-search-bar]:not([hidden])')
+    ) {
       exitZen();
     }
+  }
+
+  function onFocusOut() {
+    if (!active || pinned) return;
+    win.setTimeout(() => {
+      if (active && !pinned && !pointerOverControls && !controlsHaveFocus()) scheduleHide();
+    }, 0);
   }
 
   function onFullscreenChange() {
@@ -89,7 +102,7 @@ export function createZenController({ doc = globalThis.document, win = globalThi
     doc.documentElement.classList.remove('zen-reveal', 'zen-pinned');
     ensureHotzone();
     doc.addEventListener('pointermove', onPointerMove, { passive: true });
-    doc.addEventListener('keydown', onKeyDown);
+    doc.addEventListener('focusout', onFocusOut);
     doc.addEventListener('fullscreenchange', onFullscreenChange);
     try {
       const request = doc.documentElement.requestFullscreen?.();
@@ -108,7 +121,7 @@ export function createZenController({ doc = globalThis.document, win = globalThi
     clearHideTimer();
     doc.documentElement.classList.remove('zen', 'zen-reveal', 'zen-pinned');
     doc.removeEventListener('pointermove', onPointerMove);
-    doc.removeEventListener('keydown', onKeyDown);
+    doc.removeEventListener('focusout', onFocusOut);
     doc.removeEventListener('fullscreenchange', onFullscreenChange);
     hotzone?.remove();
     hotzone = null;
@@ -136,8 +149,11 @@ export function createZenController({ doc = globalThis.document, win = globalThi
     if (pinned) {
       clearHideTimer();
       setRevealed(true);
-    } else if (!controlsHaveFocus()) {
-      scheduleHide();
+    } else {
+      if (doc.activeElement?.closest?.('.topbar, .attempt-topbar')) {
+        doc.activeElement.blur?.();
+      }
+      if (!controlsHaveFocus()) scheduleHide();
     }
     emit();
     return pinned;
@@ -148,6 +164,8 @@ export function createZenController({ doc = globalThis.document, win = globalThi
     listener({ active, pinned });
     return () => listeners.delete(listener);
   }
+
+  doc.addEventListener('keydown', onKeyDown);
 
   return {
     enterZen,

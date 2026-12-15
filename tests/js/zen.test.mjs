@@ -76,10 +76,11 @@ test('Zen enters, reveals from the edge, pins, and cleans up', () => {
 
 test('Zen hotkey toggles and the reveal edge auto-hides after 1.8 seconds', () => {
   const { controller, doc, timers } = makeController();
-  controller.enterZen();
   let prevented = false;
   doc.dispatch('keydown', { altKey: true, key: 'z', preventDefault: () => { prevented = true; } });
   assert.equal(prevented, true);
+  assert.equal(controller.isZen(), true);
+  doc.dispatch('keydown', { altKey: true, key: 'z', preventDefault: () => { prevented = true; } });
   assert.equal(controller.isZen(), false);
 
   controller.enterZen();

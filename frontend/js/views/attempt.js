@@ -256,8 +256,6 @@ export async function renderAttempt(container, { attemptId }) {
     updateSaveBadge();
     refreshHeaderAndRail();
     if (saveTimer) window.clearTimeout(saveTimer);
-    unsubscribeZen();
-    if (isZen()) exitZen();
     saveTimer = window.setTimeout(() => {
       flushSave(qid);
     }, 1500);
@@ -808,6 +806,8 @@ export async function renderAttempt(container, { attemptId }) {
     window.removeEventListener('pagehide', onPageHide);
     window.removeEventListener('online', onOnline);
     if (activeSubCleanup) activeSubCleanup();
+    unsubscribeZen();
+    if (isZen()) exitZen();
     overview?.destroy();
     carousel.destroy();
     refPane.destroy();

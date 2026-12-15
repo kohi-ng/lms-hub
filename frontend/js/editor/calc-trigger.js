@@ -1,5 +1,6 @@
 import { icon } from '../icons.js';
-import { applyEdit, calculate, exprToLatex, extractExpression, formatResult } from './calc.js';
+import { calculate, exprToLatex, extractExpression, formatResult } from './calc.js';
+import { applyEdit } from './textarea-kit.js';
 
 const SETTINGS_KEY = 'lms_calc_settings_v1';
 const DEFAULTS = { mode: 'fixed', decimals: 2, sig: 3, sci: true };

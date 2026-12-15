@@ -61,7 +61,10 @@
   background: var(--bg);
 }
 
-.stem-preview[hidden] { display: none !important; }
+.stem-preview[hidden],
+.stem-error-chip[hidden],
+.stem-help-popover[hidden],
+.table-status-chip[hidden] { display: none !important; }
 .stem-editor.preview-disabled .stem-editor-columns { grid-template-columns: minmax(0, 1fr); }
 .stem-error-chip { margin: 0 8px 8px; cursor: pointer; min-height: 40px; }
 .stem-help-trigger { min-width: 40px; font-weight: 800; }
@@ -192,8 +195,8 @@
   .calc-popover { inset: auto 0 0; width: 100%; max-height: min(76dvh, 680px); border-radius: var(--radius-lg) var(--radius-lg) 0 0; padding: 16px 14px calc(16px + env(safe-area-inset-bottom)); }
   .formula-popover { inset: auto 0 0; width: 100%; max-height: min(76dvh, 680px); border-radius: var(--radius-lg) var(--radius-lg) 0 0; padding: 16px 14px calc(16px + env(safe-area-inset-bottom)); }
   .formula-mobile-list { max-height: 56dvh; overflow: auto; }
-  .formula-mobile-list .formula-item { min-height: 52px; }
-  .formula-popover .formula-item-preview { max-width: 40%; }
+  .formula-mobile-list .formula-item { flex-direction: column; align-items: stretch; gap: 4px; min-height: 56px; }
+  .formula-popover .formula-item-preview { max-width: 100%; overflow-x: auto; text-align: left; font-size: 0.94rem; }
   .table-popover { inset: auto 0 0; width: 100%; max-height: 72dvh; border-radius: var(--radius-lg) var(--radius-lg) 0 0; padding: 16px 14px calc(16px + env(safe-area-inset-bottom)); }
 }
 

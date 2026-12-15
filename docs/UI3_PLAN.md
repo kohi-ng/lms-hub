@@ -23,3 +23,7 @@ Xuất phát từ `main` (`205b845`), nhánh `feat/ui3-workspace`. Không thay �
 - **Khe cắm mở rộng trong `stem-editor.js`:** `data-slot="insert" | "tools" | "status"` + thứ tự ưu tiên `Tab`: `(1) phiên tab-stop` → `(2) ô bảng` → `(3) thụt lề 2 dấu cách` (nhả về mặc định trình duyệt khi nhấn `Esc` trong textarea).
 - **Quản lý `RefPane` hai lớp:** `refpane.js` duy trì ngăn xếp các thực thể đang mở để `Ctrl+\` luôn ẩn/hiện đúng `RefPane` trên cùng (của Bảng viết khi `.wb-overlay` mở, của màn Làm bài khi bình thường). `docviewer.js` và `doc-toc.js` cùng gọi `stripFrontMatter()` trước khi tách mục lục và render Markdown.
 - **Bảo toàn ổn định `wb/canvas.js` (Phase 7):** Hộp công cụ nổi hút 4 cạnh chỉ kích hoạt khi viewport `>= 700px` (điện thoại giữ nguyên thanh đáy 1 tầng của ui2); hiệu ứng xuyên nét `.is-pen-down` bắt ở `.wb-stage-host` trong `wb/ui.js`, không can thiệp vào lõi vẽ `wb/canvas.js`.
+
+## 3. Trạng thái hoàn thành
+- **Phases 0–8**: Đã hoàn tất toàn bộ trên nhánh `feat/ui3-workspace` (gồm cả Phase 7 hộp công cụ nổi Bảng viết và Phase 8 kiểm chứng E2E Playwright 3 viewport + 15 ảnh chụp nén trong `docs/screens/ui3-*.png`).
+- **Tài nguyên đo thực tế trên `lms-hub-dev`**: CPU `0.28%`, RAM `43.12MiB / 768MiB (5.62%)`; 0 thay đổi đối với `backend/`, `scripts/`, `.github/`, `Dockerfile`, `docker-compose*.yml`, `docs/API.md`.

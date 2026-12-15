@@ -31,6 +31,7 @@ export function computeItemDistance(itemCenter, viewportCenter, stepWidth = 76) 
 export function createQuestionCarousel(mountEl, { items, initialIndex = 0, onSelect, overviewButton = null }) {
   let activeIndex = Math.max(0, Math.min(initialIndex, items.length - 1));
   let isProgrammatic = false;
+  let lastUserRailInteraction = 0;
   let progTimer = null;
   let settleTimer = null;
   let rafId = null;
@@ -136,6 +137,7 @@ export function createQuestionCarousel(mountEl, { items, initialIndex = 0, onSel
   function goTo(idx, emit = true) {
     const clamped = Math.max(0, Math.min(idx, items.length - 1));
     const prev = activeIndex;
+    lastUserRailInteraction = 0;
     activeIndex = clamped;
     applyActiveClasses(activeIndex);
     scrollCenterTo(activeIndex, true);
@@ -147,6 +149,14 @@ export function createQuestionCarousel(mountEl, { items, initialIndex = 0, onSel
 
   function onScrollSettled() {
     if (isProgrammatic) return;
+    if (track.scrollWidth <= track.clientWidth + 4) {
+      scheduleDistanceUpdate();
+      return;
+    }
+    if (Date.now() - lastUserRailInteraction > 1500) {
+      scheduleDistanceUpdate();
+      return;
+    }
     const centered = getCenteredIndex();
     if (centered !== activeIndex) {
       const prev = activeIndex;
@@ -200,6 +210,12 @@ export function createQuestionCarousel(mountEl, { items, initialIndex = 0, onSel
     });
   }
 
+  function markUserRailInteraction() {
+    lastUserRailInteraction = Date.now();
+  }
+  track.addEventListener('pointerdown', markUserRailInteraction, { passive: true });
+  track.addEventListener('touchstart', markUserRailInteraction, { passive: true });
+  track.addEventListener('wheel', markUserRailInteraction, { passive: true });
   track.addEventListener('scroll', handleScroll, { passive: true });
   if ('onscrollend' in window) {
     track.addEventListener('scrollend', handleScrollEnd, { passive: true });
@@ -235,6 +251,9 @@ export function createQuestionCarousel(mountEl, { items, initialIndex = 0, onSel
       if (progTimer) window.clearTimeout(progTimer);
       if (settleTimer) window.clearTimeout(settleTimer);
       if (rafId !== null) window.cancelAnimationFrame(rafId);
+      track.removeEventListener('pointerdown', markUserRailInteraction);
+      track.removeEventListener('touchstart', markUserRailInteraction);
+      track.removeEventListener('wheel', markUserRailInteraction);
       track.removeEventListener('scroll', handleScroll);
       if ('onscrollend' in window) track.removeEventListener('scrollend', handleScrollEnd);
       window.removeEventListener('resize', scheduleDistanceUpdate);
